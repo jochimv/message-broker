@@ -1,0 +1,59 @@
+package broker.protocol;
+
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+
+/** Writes protocol primitive types into a growing buffer. */
+public final class ByteWriter {
+    private final ByteArrayOutputStream out = new ByteArrayOutputStream();
+
+    public void writeInt16(int value) {
+        out.write(value >>> 8);
+        out.write(value);
+    }
+
+    public void writeInt32(int value) {
+        writeInt16(value >>> 16);
+        writeInt16(value);
+    }
+
+    public void writeUnsignedVarint(int value) {
+        while ((value & ~0x7F) != 0) {
+            out.write((value & 0x7F) | 0x80);
+            value >>>= 7;
+        }
+        out.write(value);
+    }
+
+    public void writeNullableString(String value) {
+        if (value == null) {
+            writeInt16(-1);
+            return;
+        }
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > Short.MAX_VALUE) {
+            throw new IllegalArgumentException("String is too long: " + bytes.length + " bytes");
+        }
+        writeInt16(bytes.length);
+        out.writeBytes(bytes);
+    }
+
+    public void writeCompactString(String value) {
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        writeUnsignedVarint(bytes.length + 1);
+        out.writeBytes(bytes);
+    }
+
+    /** The compact encoding stores length + 1, because 0 means null. */
+    public void writeCompactArrayLength(int length) {
+        writeUnsignedVarint(length + 1);
+    }
+
+    public void writeEmptyTaggedFields() {
+        writeUnsignedVarint(0);
+    }
+
+    public byte[] toByteArray() {
+        return out.toByteArray();
+    }
+}
