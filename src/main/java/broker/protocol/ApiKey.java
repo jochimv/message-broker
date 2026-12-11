@@ -1,0 +1,49 @@
+package broker.protocol;
+
+/** The request types this broker implements. Everything listed here is advertised to clients. */
+public enum ApiKey {
+    API_VERSIONS(18, 0, 3, 3);
+
+    private final short id;
+    private final short minVersion;
+    private final short maxVersion;
+    private final short firstFlexibleVersion;
+
+    ApiKey(int id, int minVersion, int maxVersion, int firstFlexibleVersion) {
+        this.id = (short) id;
+        this.minVersion = (short) minVersion;
+        this.maxVersion = (short) maxVersion;
+        this.firstFlexibleVersion = (short) firstFlexibleVersion;
+    }
+
+    /** Returns the request type, or null if this broker does not implement it. */
+    public static ApiKey forId(short id) {
+        for (ApiKey key : values()) {
+            if (key.id == id) {
+                return key;
+            }
+        }
+        return null;
+    }
+
+    public short id() {
+        return id;
+    }
+
+    public short minVersion() {
+        return minVersion;
+    }
+
+    public short maxVersion() {
+        return maxVersion;
+    }
+
+    public boolean supports(short version) {
+        return version >= minVersion && version <= maxVersion;
+    }
+
+    /** Flexible versions use compact strings and arrays, and end structures with tagged fields. */
+    public boolean isFlexible(short version) {
+        return version >= firstFlexibleVersion;
+    }
+}

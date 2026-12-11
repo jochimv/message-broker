@@ -1,0 +1,106 @@
+package broker.net;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import broker.protocol.ProtocolException;
+import java.util.HexFormat;
+import java.util.Random;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+/** The expected bytes are written by hand from the protocol documentation, not produced by the code. */
+class RequestRouterTest {
+    // key 18, version, correlation ID 7, client ID "me"
+    private static final String V0_REQUEST = "0012 0000 00000007 0002 6d65";
+    private static final String V1_REQUEST = "0012 0001 00000007 0002 6d65";
+    private static final String V2_REQUEST = "0012 0002 00000007 0002 6d65";
+    // plus empty header tags, software name "lib", software version "1.0", empty body tags
+    private static final String V3_REQUEST = "0012 0003 00000007 0002 6d65 00 04 6c6962 04 312e30 00";
+
+    private final RequestRouter router = new RequestRouter();
+
+    @Test
+    void version0() {
+        // correlation ID, error 0, one entry: key 18, versions 0 to 3
+        assertResponse("00000007 0000 00000001 0012 0000 0003", V0_REQUEST);
+    }
+
+    @Test
+    void versions1And2AddThrottleTime() {
+        assertResponse("00000007 0000 00000001 0012 0000 0003 00000000", V1_REQUEST);
+        assertResponse("00000007 0000 00000001 0012 0000 0003 00000000", V2_REQUEST);
+    }
+
+    @Test
+    void version3IsFlexibleButKeepsTheOldResponseHeader() {
+        // correlation ID with no tags, error 0, compact length 1 + 1, entry with tags, throttle time, tags
+        assertResponse("00000007 0000 02 0012 0000 0003 00 00000000 00", V3_REQUEST);
+    }
+
+    @Test
+    void nullClientIdIsAccepted() {
+        assertResponse("ffffffff 0000 00000001 0012 0000 0003", "0012 0000 ffffffff ffff");
+    }
+
+    @Test
+    void unknownTaggedFieldsAreIgnored() {
+        // header tag 9 with one byte, body tag 1 with two bytes
+        assertResponse("00000007 0000 02 0012 0000 0003 00 00000000 00",
+                "0012 0003 00000007 0002 6d65 01 09 01 aa 04 6c6962 04 312e30 01 01 02 bbcc");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0004", "0005", "7fff", "ffff"})
+    void unsupportedVersionGetsError35InVersion0Format(String version) {
+        assertResponse("00000007 0023 00000001 0012 0000 0003",
+                "0012 " + version + " 00000007 0002 6d65 00 ffffffffffff");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "",
+            "0012 0000 0000",                     // ends inside the header
+            "0012 0000 00000007 0005 6d65",       // client ID longer than the frame
+            "0012 0000 00000007 0002 6d65 00",    // extra byte after the request
+            "0012 0003 00000007 0002 6d65 00 04", // ends inside the software name
+            "03e7 0000 00000007 0002 6d65",       // API key 999
+            "0000 0003 00000007 0002 6d65"        // Produce, not implemented yet
+    })
+    void requestsThatCannotBeAnsweredAreRejected(String request) {
+        assertThrows(ProtocolException.class, () -> router.route(bytes(request)));
+    }
+
+    @Test
+    void randomBytesNeverCauseAnythingButAProtocolException() {
+        long seed = System.nanoTime();
+        Random random = new Random(seed);
+        byte[] valid = bytes(V3_REQUEST);
+        for (int i = 0; i < 50_000; i++) {
+            byte[] frame;
+            if (i % 2 == 0) {
+                frame = new byte[random.nextInt(64)];
+                random.nextBytes(frame);
+            } else { // damage a valid request, to get past the header checks
+                frame = valid.clone();
+                frame[random.nextInt(frame.length)] = (byte) random.nextInt();
+            }
+            try {
+                router.route(frame);
+            } catch (ProtocolException expected) {
+                // rejecting the request is fine
+            } catch (Throwable t) {
+                throw new AssertionError("seed " + seed + ", frame " + HexFormat.of().formatHex(frame), t);
+            }
+        }
+    }
+
+    private void assertResponse(String expectedHex, String requestHex) {
+        assertEquals(expectedHex.replace(" ", ""), HexFormat.of().formatHex(router.route(bytes(requestHex))));
+    }
+
+    private static byte[] bytes(String hex) {
+        return HexFormat.of().parseHex(hex.replace(" ", ""));
+    }
+}
