@@ -1,0 +1,155 @@
+package broker.net;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.IOException;
+import java.net.Socket;
+import java.net.SocketException;
+import java.util.HexFormat;
+import java.util.Random;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+/** Talks to a running server over real sockets. */
+@Timeout(30)
+class BrokerServerTest {
+    private static final int MAX_REQUEST_BYTES = 1000;
+
+    private BrokerServer server;
+
+    @BeforeEach
+    void startServer() throws IOException {
+        server = BrokerServer.start("127.0.0.1", 0, MAX_REQUEST_BYTES);
+    }
+
+    @AfterEach
+    void stopServer() throws IOException {
+        server.close();
+    }
+
+    @Test
+    void answersARequestSplitAcrossManyWrites() throws Exception {
+        try (Socket socket = connect()) {
+            socket.setTcpNoDelay(true);
+            for (byte b : request(1)) {
+                socket.getOutputStream().write(b);
+                Thread.sleep(2);
+            }
+            assertAnswered(socket, 1);
+        }
+    }
+
+    @Test
+    void answersSeveralRequestsFromOneWriteInOrder() throws IOException {
+        ByteArrayOutputStream requests = new ByteArrayOutputStream();
+        for (int id = 0; id < 100; id++) {
+            requests.writeBytes(request(id));
+        }
+        try (Socket socket = connect()) {
+            socket.getOutputStream().write(requests.toByteArray());
+            for (int id = 0; id < 100; id++) {
+                assertAnswered(socket, id);
+            }
+        }
+    }
+
+    @Test
+    void connectionStaysOpenAfterAnUnsupportedVersion() throws IOException {
+        try (Socket socket = connect()) {
+            socket.getOutputStream().write(bytes("0000000a 0012 0063 00000005 ffff"));
+            assertEquals("00000005 0023 00000001 0012 0000 0003".replace(" ", ""), readResponse(socket));
+            socket.getOutputStream().write(request(6));
+            assertAnswered(socket, 6);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "000003e9",                         // one byte over the limit
+            "7fffffff",
+            "ffffffff",                         // negative length
+            "00000000",                         // no header
+            "0000000a 03e7 0000 00000001 ffff", // unknown API key
+            "474554202f20485454502f312e310d0a"  // "GET / HTTP/1.1"
+    })
+    void closesTheConnectionOnBadInput(String hex) throws IOException {
+        try (Socket healthy = connect(); Socket broken = connect()) {
+            broken.getOutputStream().write(bytes(hex));
+            assertClosedWithoutAnswer(broken);
+
+            healthy.getOutputStream().write(request(2));
+            assertAnswered(healthy, 2);
+        }
+    }
+
+    @Test
+    void survivesRandomGarbageAndClientsThatDisappear() throws IOException {
+        long seed = System.nanoTime();
+        Random random = new Random(seed);
+        for (int i = 0; i < 200; i++) {
+            byte[] garbage = new byte[1 + random.nextInt(200)];
+            random.nextBytes(garbage);
+            try (Socket socket = connect()) {
+                socket.getOutputStream().write(garbage);
+            }
+        }
+        try (Socket socket = connect()) {
+            socket.getOutputStream().write(request(3));
+            assertAnswered(socket, 3);
+        }
+    }
+
+    @Test
+    void closingTheServerClosesOpenConnections() throws IOException {
+        try (Socket socket = connect()) {
+            socket.getOutputStream().write(request(4));
+            assertAnswered(socket, 4);
+            server.close();
+            assertClosedWithoutAnswer(socket);
+        }
+    }
+
+    private Socket connect() throws IOException {
+        Socket socket = new Socket("127.0.0.1", server.port());
+        socket.setSoTimeout(10_000);
+        return socket;
+    }
+
+    /** ApiVersions version 0 with a null client ID. */
+    private static byte[] request(int correlationId) {
+        return bytes("0000000a 0012 0000 " + HexFormat.of().toHexDigits(correlationId) + " ffff");
+    }
+
+    private static void assertAnswered(Socket socket, int correlationId) throws IOException {
+        assertEquals(HexFormat.of().toHexDigits(correlationId) + "000000000001001200000003", readResponse(socket));
+    }
+
+    private static String readResponse(Socket socket) throws IOException {
+        // Unbuffered, so bytes of the next response stay in the socket.
+        DataInputStream in = new DataInputStream(socket.getInputStream());
+        byte[] response = new byte[in.readInt()];
+        in.readFully(response);
+        return HexFormat.of().formatHex(response);
+    }
+
+    /** A close with unread input arrives as a reset instead of a normal end of stream. Both are fine. */
+    private static void assertClosedWithoutAnswer(Socket socket) throws IOException {
+        int result;
+        try {
+            result = socket.getInputStream().read();
+        } catch (SocketException reset) {
+            result = -1;
+        }
+        assertEquals(-1, result);
+    }
+
+    private static byte[] bytes(String hex) {
+        return HexFormat.of().parseHex(hex.replace(" ", ""));
+    }
+}

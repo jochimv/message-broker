@@ -1,0 +1,34 @@
+package broker.app;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+class BrokerConfigTest {
+
+    @Test
+    void defaults() throws IOException {
+        assertEquals(new BrokerConfig("127.0.0.1", 9092, 104_857_600), BrokerConfig.load());
+    }
+
+    @Test
+    void argumentsOverrideTheFile(@TempDir Path dir) throws IOException {
+        Path file = Files.writeString(dir.resolve("broker.properties"), "listen.host=0.0.0.0\nlisten.port=1000\n");
+        assertEquals(new BrokerConfig("0.0.0.0", 2000, 104_857_600),
+                BrokerConfig.load("--listen.port=2000", "--config=" + file));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"listen.port=1", "--listen.port", "--listen.prot=1", "--listen.port=x",
+            "--listen.port=65536", "--listen.port=-1", "--request.max.bytes=0"})
+    void badArgumentsAreRejected(String argument) {
+        assertThrows(IllegalArgumentException.class, () -> BrokerConfig.load(argument));
+    }
+}
