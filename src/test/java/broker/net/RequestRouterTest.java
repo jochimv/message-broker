@@ -25,6 +25,11 @@ class RequestRouterTest {
     // plus empty header tags, software name "lib", software version "1.0", empty body tags
     private static final String V3_REQUEST = "0012 0003 00000007 0002 6d65 00 04 6c6962 04 312e30 00";
 
+    // the supported list: entry count, then key, minimum and maximum version of each entry
+    private static final String APIS = "00000002 0003 0001 0008 0012 0000 0003";
+    // the same in the compact encoding: entry count + 1, and empty tags after every entry
+    private static final String COMPACT_APIS = "03 0003 0001 0008 00 0012 0000 0003 00";
+
     @TempDir
     Path dir;
 
@@ -37,38 +42,38 @@ class RequestRouterTest {
 
     @Test
     void version0() {
-        // correlation ID, error 0, one entry: key 18, versions 0 to 3
-        assertResponse("00000007 0000 00000001 0012 0000 0003", V0_REQUEST);
+        // correlation ID, error 0, supported list
+        assertResponse("00000007 0000 " + APIS, V0_REQUEST);
     }
 
     @Test
     void versions1And2AddThrottleTime() {
-        assertResponse("00000007 0000 00000001 0012 0000 0003 00000000", V1_REQUEST);
-        assertResponse("00000007 0000 00000001 0012 0000 0003 00000000", V2_REQUEST);
+        assertResponse("00000007 0000 " + APIS + " 00000000", V1_REQUEST);
+        assertResponse("00000007 0000 " + APIS + " 00000000", V2_REQUEST);
     }
 
     @Test
     void version3IsFlexibleButKeepsTheOldResponseHeader() {
-        // correlation ID with no tags, error 0, compact length 1 + 1, entry with tags, throttle time, tags
-        assertResponse("00000007 0000 02 0012 0000 0003 00 00000000 00", V3_REQUEST);
+        // correlation ID with no tags, error 0, supported list, throttle time, tags
+        assertResponse("00000007 0000 " + COMPACT_APIS + " 00000000 00", V3_REQUEST);
     }
 
     @Test
     void nullClientIdIsAccepted() {
-        assertResponse("ffffffff 0000 00000001 0012 0000 0003", "0012 0000 ffffffff ffff");
+        assertResponse("ffffffff 0000 " + APIS, "0012 0000 ffffffff ffff");
     }
 
     @Test
     void unknownTaggedFieldsAreIgnored() {
         // header tag 9 with one byte, body tag 1 with two bytes
-        assertResponse("00000007 0000 02 0012 0000 0003 00 00000000 00",
+        assertResponse("00000007 0000 " + COMPACT_APIS + " 00000000 00",
                 "0012 0003 00000007 0002 6d65 01 09 01 aa 04 6c6962 04 312e30 01 01 02 bbcc");
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"0004", "0005", "7fff", "ffff"})
     void unsupportedVersionGetsError35InVersion0Format(String version) {
-        assertResponse("00000007 0023 00000001 0012 0000 0003",
+        assertResponse("00000007 0023 " + APIS,
                 "0012 " + version + " 00000007 0002 6d65 00 ffffffffffff");
     }
 

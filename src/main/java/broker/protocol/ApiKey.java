@@ -2,7 +2,10 @@ package broker.protocol;
 
 /** The request types this broker implements. Everything listed here is advertised to clients. */
 public enum ApiKey {
+    METADATA(3, 1, 8),
     API_VERSIONS(18, 0, 3, 3);
+
+    private static final int NEVER_FLEXIBLE = Short.MAX_VALUE;
 
     private final short id;
     private final short minVersion;
@@ -14,6 +17,10 @@ public enum ApiKey {
         this.minVersion = (short) minVersion;
         this.maxVersion = (short) maxVersion;
         this.firstFlexibleVersion = (short) firstFlexibleVersion;
+    }
+
+    ApiKey(int id, int minVersion, int maxVersion) {
+        this(id, minVersion, maxVersion, NEVER_FLEXIBLE);
     }
 
     /** Returns the request type, or null if this broker does not implement it. */

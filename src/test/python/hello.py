@@ -15,7 +15,10 @@ import time
 from confluent_kafka.admin import AdminClient
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
-EXPECTED = {"ApiVersion (18) Versions 0..3"}
+EXPECTED = {
+    "Metadata (3) Versions 1..8",
+    "ApiVersion (18) Versions 0..3",
+}
 
 
 class Lines(logging.Handler):

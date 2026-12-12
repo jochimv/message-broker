@@ -2,11 +2,13 @@ package broker.net;
 
 import broker.handler.ApiVersionsHandler;
 import broker.handler.BrokerIdentity;
+import broker.handler.MetadataHandler;
 import broker.protocol.ApiKey;
 import broker.protocol.ApiVersionsRequest;
 import broker.protocol.ApiVersionsResponse;
 import broker.protocol.ByteReader;
 import broker.protocol.ByteWriter;
+import broker.protocol.MetadataRequest;
 import broker.protocol.ProtocolException;
 import broker.protocol.RequestHeader;
 import broker.topic.TopicRegistry;
@@ -14,8 +16,10 @@ import broker.topic.TopicRegistry;
 /** Decodes one request frame, passes it to its handler and encodes the response frame. */
 public final class RequestRouter {
     private final ApiVersionsHandler apiVersionsHandler = new ApiVersionsHandler();
+    private final MetadataHandler metadataHandler;
 
     public RequestRouter(BrokerIdentity identity, TopicRegistry topics) {
+        this.metadataHandler = new MetadataHandler(identity, topics);
     }
 
     /**
@@ -45,6 +49,11 @@ public final class RequestRouter {
 
         RequestHeader.readClientId(in, api.isFlexible(version));
         switch (api) {
+            case METADATA -> {
+                MetadataRequest request = MetadataRequest.read(in, version);
+                in.expectEnd();
+                metadataHandler.handle(request).write(out, version);
+            }
             case API_VERSIONS -> {
                 ApiVersionsRequest request = ApiVersionsRequest.read(in, version);
                 in.expectEnd();

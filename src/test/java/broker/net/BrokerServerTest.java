@@ -24,6 +24,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 @Timeout(30)
 class BrokerServerTest {
     private static final int MAX_REQUEST_BYTES = 1000;
+    /** The supported list: entry count, then key, minimum and maximum version of each entry. */
+    private static final String APIS = "00000002 0003 0001 0008 0012 0000 0003".replace(" ", "");
 
     @TempDir
     Path dir;
@@ -71,7 +73,7 @@ class BrokerServerTest {
     void connectionStaysOpenAfterAnUnsupportedVersion() throws IOException {
         try (Socket socket = connect()) {
             socket.getOutputStream().write(bytes("0000000a 0012 0063 00000005 ffff"));
-            assertEquals("00000005 0023 00000001 0012 0000 0003".replace(" ", ""), readResponse(socket));
+            assertEquals("000000050023" + APIS, readResponse(socket));
             socket.getOutputStream().write(request(6));
             assertAnswered(socket, 6);
         }
@@ -135,7 +137,7 @@ class BrokerServerTest {
     }
 
     private static void assertAnswered(Socket socket, int correlationId) throws IOException {
-        assertEquals(HexFormat.of().toHexDigits(correlationId) + "000000000001001200000003", readResponse(socket));
+        assertEquals(HexFormat.of().toHexDigits(correlationId) + "0000" + APIS, readResponse(socket));
     }
 
     private static String readResponse(Socket socket) throws IOException {
