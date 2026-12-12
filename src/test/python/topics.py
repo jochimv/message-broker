@@ -1,0 +1,55 @@
+"""Checks topics with a real admin client: create, list, restart, create again.
+
+Usage: python src/test/python/topics.py   (after `mvn verify`)
+"""
+
+import tempfile
+
+from confluent_kafka import KafkaError, KafkaException
+from confluent_kafka.admin import AdminClient, NewTopic
+
+from broker_process import Broker
+
+
+def create(address, topic, **options):
+    """Returns None if the topic was created, or the error code."""
+    client = AdminClient({"bootstrap.servers": address})
+    future = client.create_topics([topic], request_timeout=10, **options)[topic.topic]
+    try:
+        future.result()
+        return None
+    except KafkaException as e:
+        return e.args[0].code()
+
+
+def list_topics(address, name=None):
+    metadata = AdminClient({"bootstrap.servers": address}).list_topics(topic=name, timeout=10)
+    return {t.topic: (t.error.code() if t.error else None, sorted(t.partitions)) for t in metadata.topics.values()}
+
+
+def check(actual, expected):
+    if actual != expected:
+        raise AssertionError(f"expected {expected}, got {actual}")
+
+
+def main():
+    with tempfile.TemporaryDirectory() as data_dir:
+        with Broker(data_dir) as broker:
+            check(list_topics(broker.address), {})
+            check(create(broker.address, NewTopic("orders", 3, 1)), None)
+            check(create(broker.address, NewTopic("dry-run", 1, 1), validate_only=True), None)
+            check(list_topics(broker.address), {"orders": (None, [0, 1, 2])})
+        with Broker(data_dir) as broker:
+            check(list_topics(broker.address), {"orders": (None, [0, 1, 2])})
+            check(create(broker.address, NewTopic("orders", 3, 1)), KafkaError.TOPIC_ALREADY_EXISTS)
+            check(create(broker.address, NewTopic("bad name", 1, 1)), KafkaError.TOPIC_EXCEPTION)
+            check(create(broker.address, NewTopic("copies", 1, 2)), KafkaError.INVALID_REPLICATION_FACTOR)
+            check(create(broker.address, NewTopic("settings", 1, 1, config={"retention.ms": "1"})),
+                  KafkaError.INVALID_CONFIG)
+            check(list_topics(broker.address, "missing"), {"missing": (KafkaError.UNKNOWN_TOPIC_OR_PART, [])})
+            check(list_topics(broker.address), {"orders": (None, [0, 1, 2])})
+    print("OK: topics are created, survive a restart and are refused when invalid")
+
+
+if __name__ == "__main__":
+    main()

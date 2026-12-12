@@ -1,0 +1,45 @@
+"""Starts target/broker.jar for the checks in this directory. Uses JAVA_HOME if it is set."""
+
+import os
+import pathlib
+import re
+import subprocess
+import threading
+
+ROOT = pathlib.Path(__file__).resolve().parents[3]
+
+
+class Broker:
+    """A broker process on a free port. Use it in a `with` block, which kills it at the end."""
+
+    def __init__(self, data_dir, *arguments):
+        java = os.path.join(os.environ["JAVA_HOME"], "bin", "java") if "JAVA_HOME" in os.environ else "java"
+        self.process = subprocess.Popen(
+            [java, "-jar", str(ROOT / "target" / "broker.jar"), "--listen.port=0", f"--data.dir={data_dir}",
+             *arguments],
+            stderr=subprocess.PIPE, text=True)
+        self.log = []
+        for line in self.process.stderr:
+            self.log.append(line.rstrip())
+            match = re.search(r"Listening on (\S+)", line)
+            if match:
+                self.address = match[1]
+                break
+        else:
+            raise RuntimeError("The broker did not start:\n" + "\n".join(self.log))
+        # Keep reading, or the broker would block once the pipe is full.
+        threading.Thread(target=self._read_log, daemon=True).start()
+
+    def _read_log(self):
+        for line in self.process.stderr:
+            self.log.append(line.rstrip())
+
+    def kill(self):
+        self.process.kill()
+        self.process.wait()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.kill()

@@ -2,12 +2,14 @@ package broker.net;
 
 import broker.handler.ApiVersionsHandler;
 import broker.handler.BrokerIdentity;
+import broker.handler.CreateTopicsHandler;
 import broker.handler.MetadataHandler;
 import broker.protocol.ApiKey;
 import broker.protocol.ApiVersionsRequest;
 import broker.protocol.ApiVersionsResponse;
 import broker.protocol.ByteReader;
 import broker.protocol.ByteWriter;
+import broker.protocol.CreateTopicsRequest;
 import broker.protocol.MetadataRequest;
 import broker.protocol.ProtocolException;
 import broker.protocol.RequestHeader;
@@ -17,9 +19,11 @@ import broker.topic.TopicRegistry;
 public final class RequestRouter {
     private final ApiVersionsHandler apiVersionsHandler = new ApiVersionsHandler();
     private final MetadataHandler metadataHandler;
+    private final CreateTopicsHandler createTopicsHandler;
 
     public RequestRouter(BrokerIdentity identity, TopicRegistry topics) {
         this.metadataHandler = new MetadataHandler(identity, topics);
+        this.createTopicsHandler = new CreateTopicsHandler(identity, topics);
     }
 
     /**
@@ -53,6 +57,11 @@ public final class RequestRouter {
                 MetadataRequest request = MetadataRequest.read(in, version);
                 in.expectEnd();
                 metadataHandler.handle(request).write(out, version);
+            }
+            case CREATE_TOPICS -> {
+                CreateTopicsRequest request = CreateTopicsRequest.read(in);
+                in.expectEnd();
+                createTopicsHandler.handle(request).write(out);
             }
             case API_VERSIONS -> {
                 ApiVersionsRequest request = ApiVersionsRequest.read(in, version);
