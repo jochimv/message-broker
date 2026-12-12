@@ -20,7 +20,6 @@ public final class BrokerServer implements AutoCloseable {
 
     private final ServerSocket listener;
     private final int maxRequestBytes;
-    private final RequestRouter router = new RequestRouter();
     private final Set<Socket> connections = ConcurrentHashMap.newKeySet();
 
     private BrokerServer(ServerSocket listener, int maxRequestBytes) {
@@ -28,8 +27,8 @@ public final class BrokerServer implements AutoCloseable {
         this.maxRequestBytes = maxRequestBytes;
     }
 
-    /** Starts listening. Port 0 picks a free port, see {@link #port()}. */
-    public static BrokerServer start(String host, int port, int maxRequestBytes) throws IOException {
+    /** Reserves the address. Clients wait until {@link #start}. Port 0 picks a free port, see {@link #port()}. */
+    public static BrokerServer bind(String host, int port, int maxRequestBytes) throws IOException {
         InetSocketAddress address = new InetSocketAddress(host, port);
         if (address.isUnresolved()) {
             throw new IOException("Cannot resolve listen host " + host);
@@ -41,10 +40,13 @@ public final class BrokerServer implements AutoCloseable {
             listener.close();
             throw new IOException("Cannot listen on " + host + ":" + port + ": " + e.getMessage(), e);
         }
-        BrokerServer server = new BrokerServer(listener, maxRequestBytes);
+        return new BrokerServer(listener, maxRequestBytes);
+    }
+
+    /** Starts answering requests. */
+    public void start(RequestRouter router) {
         // A platform thread, because virtual threads alone would not keep the process running.
-        Thread.ofPlatform().name("acceptor").start(server::acceptLoop);
-        return server;
+        Thread.ofPlatform().name("acceptor").start(() -> acceptLoop(router));
     }
 
     public int port() {
@@ -60,7 +62,7 @@ public final class BrokerServer implements AutoCloseable {
         }
     }
 
-    private void acceptLoop() {
+    private void acceptLoop(RequestRouter router) {
         while (!listener.isClosed()) {
             try {
                 Socket socket = listener.accept();
@@ -68,7 +70,7 @@ public final class BrokerServer implements AutoCloseable {
                 if (listener.isClosed()) { // close() may have missed this one
                     closeQuietly(socket);
                 }
-                Thread.ofVirtual().name("connection-" + socket.getRemoteSocketAddress()).start(() -> serve(socket));
+                Thread.ofVirtual().name("connection-" + socket.getRemoteSocketAddress()).start(() -> serve(socket, router));
             } catch (IOException e) {
                 if (!listener.isClosed()) {
                     LOG.log(Level.ERROR, "Cannot accept a connection", e);
@@ -79,7 +81,7 @@ public final class BrokerServer implements AutoCloseable {
     }
 
     /** Handles one request at a time, which keeps the responses in request order. */
-    private void serve(Socket socket) {
+    private void serve(Socket socket, RequestRouter router) {
         String peer = String.valueOf(socket.getRemoteSocketAddress());
         try (socket) {
             socket.setTcpNoDelay(true);

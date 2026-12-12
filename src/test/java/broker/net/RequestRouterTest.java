@@ -3,10 +3,16 @@ package broker.net;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import broker.handler.BrokerIdentity;
 import broker.protocol.ProtocolException;
+import broker.topic.TopicRegistry;
+import java.io.IOException;
+import java.nio.file.Path;
 import java.util.HexFormat;
 import java.util.Random;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -19,7 +25,15 @@ class RequestRouterTest {
     // plus empty header tags, software name "lib", software version "1.0", empty body tags
     private static final String V3_REQUEST = "0012 0003 00000007 0002 6d65 00 04 6c6962 04 312e30 00";
 
-    private final RequestRouter router = new RequestRouter();
+    @TempDir
+    Path dir;
+
+    private RequestRouter router;
+
+    @BeforeEach
+    void createRouter() throws IOException {
+        router = new RequestRouter(new BrokerIdentity(0, "host", 9092), TopicRegistry.open(dir));
+    }
 
     @Test
     void version0() {

@@ -1,6 +1,7 @@
 package broker.net;
 
 import broker.handler.ApiVersionsHandler;
+import broker.handler.BrokerIdentity;
 import broker.protocol.ApiKey;
 import broker.protocol.ApiVersionsRequest;
 import broker.protocol.ApiVersionsResponse;
@@ -8,10 +9,14 @@ import broker.protocol.ByteReader;
 import broker.protocol.ByteWriter;
 import broker.protocol.ProtocolException;
 import broker.protocol.RequestHeader;
+import broker.topic.TopicRegistry;
 
 /** Decodes one request frame, passes it to its handler and encodes the response frame. */
-final class RequestRouter {
+public final class RequestRouter {
     private final ApiVersionsHandler apiVersionsHandler = new ApiVersionsHandler();
+
+    public RequestRouter(BrokerIdentity identity, TopicRegistry topics) {
+    }
 
     /**
      * @return the response without its length

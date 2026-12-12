@@ -2,17 +2,21 @@ package broker.net;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import broker.handler.BrokerIdentity;
+import broker.topic.TopicRegistry;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.net.Socket;
 import java.net.SocketException;
+import java.nio.file.Path;
 import java.util.HexFormat;
 import java.util.Random;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -21,11 +25,15 @@ import org.junit.jupiter.params.provider.ValueSource;
 class BrokerServerTest {
     private static final int MAX_REQUEST_BYTES = 1000;
 
+    @TempDir
+    Path dir;
+
     private BrokerServer server;
 
     @BeforeEach
     void startServer() throws IOException {
-        server = BrokerServer.start("127.0.0.1", 0, MAX_REQUEST_BYTES);
+        server = BrokerServer.bind("127.0.0.1", 0, MAX_REQUEST_BYTES);
+        server.start(new RequestRouter(new BrokerIdentity(0, "localhost", server.port()), TopicRegistry.open(dir)));
     }
 
     @AfterEach

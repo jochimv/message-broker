@@ -9,6 +9,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
 from confluent_kafka.admin import AdminClient
@@ -29,7 +30,8 @@ class Lines(logging.Handler):
 def start_broker():
     java = os.path.join(os.environ["JAVA_HOME"], "bin", "java") if "JAVA_HOME" in os.environ else "java"
     process = subprocess.Popen(
-        [java, "-jar", str(ROOT / "target" / "broker.jar"), "--listen.port=0"],
+        [java, "-jar", str(ROOT / "target" / "broker.jar"), "--listen.port=0",
+         "--data.dir=" + tempfile.mkdtemp(prefix="broker-")],
         stderr=subprocess.PIPE, text=True)
     for line in process.stderr:
         match = re.search(r"Listening on (\S+)", line)
