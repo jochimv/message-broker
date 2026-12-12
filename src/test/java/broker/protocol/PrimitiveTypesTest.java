@@ -2,10 +2,13 @@ package broker.protocol;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Random;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
@@ -71,6 +74,41 @@ class PrimitiveTypesTest {
     @ValueSource(strings = {"00", "05 6162", "ffffffff0f 61", "8080808008 61"})
     void badCompactStringIsRejected(String hex) {
         assertThrows(ProtocolException.class, () -> reader(hex).readCompactString());
+    }
+
+    @Test
+    void booleansMatchKnownBytes() {
+        assertEncoded("01 00", w -> {
+            w.writeBoolean(true);
+            w.writeBoolean(false);
+        });
+        assertTrue(reader("01").readBoolean());
+        assertTrue(reader("ff").readBoolean()); // any value except 0 is true
+        assertFalse(reader("00").readBoolean());
+    }
+
+    @Test
+    void nonNullStringsMatchKnownBytes() {
+        assertEncoded("0003 616263", w -> w.writeString("abc"));
+        assertEquals("abc", reader("0003 616263").readString());
+        assertThrows(ProtocolException.class, () -> reader("ffff").readString());
+    }
+
+    @Test
+    void arraysMatchKnownBytes() {
+        assertEncoded("00000002 00000005 ffffffff", w -> w.writeInt32Array(List.of(5, -1)));
+        assertEncoded("00000000", w -> w.writeInt32Array(List.of()));
+        assertEquals(2, reader("00000002 aabb").readArrayLength());
+        assertEquals(0, reader("00000000").readNullableArrayLength());
+        assertEquals(-1, reader("ffffffff").readNullableArrayLength());
+    }
+
+    @Test
+    void impossibleArrayLengthsAreRejected() {
+        assertThrows(ProtocolException.class, () -> reader("ffffffff").readArrayLength());
+        assertThrows(ProtocolException.class, () -> reader("00000003 aabb").readArrayLength());
+        assertThrows(ProtocolException.class, () -> reader("7fffffff aabb").readNullableArrayLength());
+        assertThrows(ProtocolException.class, () -> reader("fffffffe").readNullableArrayLength());
     }
 
     @Test

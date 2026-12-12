@@ -2,10 +2,15 @@ package broker.protocol;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 /** Writes protocol primitive types into a growing buffer. */
 public final class ByteWriter {
     private final ByteArrayOutputStream out = new ByteArrayOutputStream();
+
+    public void writeBoolean(boolean value) {
+        out.write(value ? 1 : 0);
+    }
 
     public void writeInt16(int value) {
         out.write(value >>> 8);
@@ -28,8 +33,12 @@ public final class ByteWriter {
     public void writeNullableString(String value) {
         if (value == null) {
             writeInt16(-1);
-            return;
+        } else {
+            writeString(value);
         }
+    }
+
+    public void writeString(String value) {
         byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
         if (bytes.length > Short.MAX_VALUE) {
             throw new IllegalArgumentException("String is too long: " + bytes.length + " bytes");
@@ -42,6 +51,14 @@ public final class ByteWriter {
         byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
         writeUnsignedVarint(bytes.length + 1);
         out.writeBytes(bytes);
+    }
+
+    /** INT32 element count, then the elements. */
+    public void writeInt32Array(List<Integer> values) {
+        writeInt32(values.size());
+        for (int value : values) {
+            writeInt32(value);
+        }
     }
 
     /** The compact encoding stores length + 1, because 0 means null. */

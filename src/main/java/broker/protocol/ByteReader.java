@@ -18,6 +18,12 @@ public final class ByteReader {
         return buffer.remaining();
     }
 
+    /** One byte. Any value except 0 is true. */
+    public boolean readBoolean() {
+        require(1);
+        return buffer.get() != 0;
+    }
+
     public short readInt16() {
         require(Short.BYTES);
         return buffer.getShort();
@@ -45,6 +51,11 @@ public final class ByteReader {
         throw new AssertionError("unreachable: the fifth byte either ends the varint or is rejected");
     }
 
+    /** INT16 length, then UTF-8 bytes. */
+    public String readString() {
+        return readUtf8(readInt16());
+    }
+
     /** INT16 length, then UTF-8 bytes. Length -1 is null. */
     public String readNullableString() {
         int length = readInt16();
@@ -61,6 +72,23 @@ public final class ByteReader {
             throw new ProtocolException("Null is not allowed for this string");
         }
         return readUtf8(lengthPlusOne - 1);
+    }
+
+    /** INT32 element count. */
+    public int readArrayLength() {
+        int length = readInt32();
+        // Every element takes at least one byte, so callers can safely allocate this many.
+        require(length);
+        return length;
+    }
+
+    /** INT32 element count, or -1 for a null array. */
+    public int readNullableArrayLength() {
+        int length = readInt32();
+        if (length != -1) {
+            require(length);
+        }
+        return length;
     }
 
     /** Skips the tagged fields that end every structure in the flexible encoding. */
