@@ -1,0 +1,72 @@
+package broker.topic;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class TopicRegistryTest {
+    @TempDir
+    Path dir;
+
+    @Test
+    void topicsSurviveReopening() throws IOException {
+        Path dataDir = dir.resolve("not/created/yet");
+        TopicRegistry registry = TopicRegistry.open(dataDir);
+        assertTrue(registry.create(new Topic("orders", 3)));
+        assertTrue(registry.create(new Topic("events", 1)));
+
+        TopicRegistry reopened = TopicRegistry.open(dataDir);
+        assertEquals(List.of(new Topic("events", 1), new Topic("orders", 3)), reopened.all());
+        assertEquals(new Topic("orders", 3), reopened.find("orders"));
+        assertNull(reopened.find("Orders"));
+    }
+
+    @Test
+    void existingTopicIsNotReplaced() throws IOException {
+        TopicRegistry registry = TopicRegistry.open(dir);
+        assertTrue(registry.create(new Topic("orders", 3)));
+        assertFalse(registry.create(new Topic("orders", 5)));
+        assertEquals(3, registry.find("orders").partitionCount());
+        assertEquals(3, TopicRegistry.open(dir).find("orders").partitionCount());
+    }
+
+    @Test
+    void topicThatCannotBeSavedIsNotCreated() throws IOException {
+        TopicRegistry registry = TopicRegistry.open(dir);
+        Files.createDirectory(dir.resolve("topics.meta.tmp")); // makes writing the temporary file fail
+        assertThrows(IOException.class, () -> registry.create(new Topic("orders", 3)));
+        assertNull(registry.find("orders"));
+    }
+
+    @Test
+    void onlyOneOfManySimultaneousCreatesWins() throws Exception {
+        TopicRegistry registry = TopicRegistry.open(dir);
+        try (ExecutorService executor = Executors.newFixedThreadPool(8)) {
+            List<Future<Boolean>> results = new ArrayList<>();
+            for (int i = 0; i < 80; i++) {
+                Topic topic = new Topic("topic-" + i % 10, 1 + i);
+                results.add(executor.submit(() -> registry.create(topic)));
+            }
+            int created = 0;
+            for (Future<Boolean> result : results) {
+                created += result.get() ? 1 : 0;
+            }
+            assertEquals(10, created);
+        }
+        assertEquals(registry.all(), TopicRegistry.open(dir).all());
+        assertEquals(10, registry.all().size());
+    }
+}
