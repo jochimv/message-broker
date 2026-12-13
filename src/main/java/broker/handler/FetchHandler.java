@@ -85,7 +85,7 @@ public final class FetchHandler {
                 if (log == null) {
                     return failed(fetch, ErrorCode.UNKNOWN_TOPIC_OR_PARTITION);
                 }
-                int limit = (int) Math.clamp(maxBytes - total, 0, Math.max(0, fetch.maxBytes()));
+                int limit = Math.clamp(maxBytes - total, 0, Math.max(0, fetch.maxBytes()));
                 // The first batch is sent even if it is over the limit. Otherwise a client could never get past it.
                 byte[] records = log.read(fetch.offset(), limit, total == 0);
                 total += records.length;
