@@ -28,9 +28,9 @@ class RequestRouterTest {
     private static final String V3_REQUEST = "0012 0003 00000007 0002 6d65 00 04 6c6962 04 312e30 00";
 
     // the supported list: entry count, then key, minimum and maximum version of each entry
-    private static final String APIS = "00000004 0000 0003 0008 0003 0001 0008 0012 0000 0003 0013 0002 0004";
+    private static final String APIS = "00000005 0000 0003 0008 0002 0001 0005 0003 0001 0008 0012 0000 0003 0013 0002 0004";
     // the same in the compact encoding: entry count + 1, and empty tags after every entry
-    private static final String COMPACT_APIS = "05 0000 0003 0008 00 0003 0001 0008 00 0012 0000 0003 00 0013 0002 0004 00";
+    private static final String COMPACT_APIS = "06 0000 0003 0008 00 0002 0001 0005 00 0003 0001 0008 00 0012 0000 0003 00 0013 0002 0004 00";
 
     @TempDir
     Path dir;

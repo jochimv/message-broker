@@ -3,6 +3,7 @@ package broker.protocol;
 /** The request types this broker implements. Everything listed here is advertised to clients. */
 public enum ApiKey {
     PRODUCE(0, 3, 8),
+    LIST_OFFSETS(2, 1, 5),
     METADATA(3, 1, 8),
     API_VERSIONS(18, 0, 3, 3),
     CREATE_TOPICS(19, 2, 4);

@@ -4,6 +4,7 @@ import broker.handler.ApiVersionsHandler;
 import broker.handler.AppendSignal;
 import broker.handler.BrokerIdentity;
 import broker.handler.CreateTopicsHandler;
+import broker.handler.ListOffsetsHandler;
 import broker.handler.MetadataHandler;
 import broker.handler.ProduceHandler;
 import broker.protocol.ApiKey;
@@ -12,6 +13,7 @@ import broker.protocol.ApiVersionsResponse;
 import broker.protocol.ByteReader;
 import broker.protocol.ByteWriter;
 import broker.protocol.CreateTopicsRequest;
+import broker.protocol.ListOffsetsRequest;
 import broker.protocol.MetadataRequest;
 import broker.protocol.ProduceRequest;
 import broker.protocol.ProduceResponse;
@@ -24,12 +26,14 @@ import broker.topic.TopicRegistry;
 public final class RequestRouter {
     private final ApiVersionsHandler apiVersionsHandler = new ApiVersionsHandler();
     private final ProduceHandler produceHandler;
+    private final ListOffsetsHandler listOffsetsHandler;
     private final MetadataHandler metadataHandler;
     private final CreateTopicsHandler createTopicsHandler;
 
     public RequestRouter(BrokerIdentity identity, TopicRegistry topics, PartitionLogs logs) {
         AppendSignal signal = new AppendSignal();
         this.produceHandler = new ProduceHandler(logs, signal);
+        this.listOffsetsHandler = new ListOffsetsHandler(logs);
         this.metadataHandler = new MetadataHandler(identity, topics);
         this.createTopicsHandler = new CreateTopicsHandler(identity, topics);
     }
@@ -69,6 +73,11 @@ public final class RequestRouter {
                     return null;
                 }
                 response.write(out, version);
+            }
+            case LIST_OFFSETS -> {
+                ListOffsetsRequest request = ListOffsetsRequest.read(in, version);
+                in.expectEnd();
+                listOffsetsHandler.handle(request).write(out, version);
             }
             case METADATA -> {
                 MetadataRequest request = MetadataRequest.read(in, version);

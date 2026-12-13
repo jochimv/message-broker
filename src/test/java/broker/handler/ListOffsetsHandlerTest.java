@@ -1,0 +1,46 @@
+package broker.handler;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import broker.log.TestBatches;
+import broker.protocol.ErrorCode;
+import broker.protocol.ListOffsetsRequest;
+import broker.protocol.ListOffsetsRequest.PartitionQuery;
+import broker.protocol.ListOffsetsRequest.TopicQuery;
+import broker.protocol.ListOffsetsResponse.PartitionResult;
+import broker.topic.PartitionLogs;
+import broker.topic.Topic;
+import broker.topic.TopicRegistry;
+import java.nio.file.Path;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class ListOffsetsHandlerTest {
+    @TempDir
+    Path dir;
+
+    @Test
+    void findsTheStartAndTheEnd() throws Exception {
+        TopicRegistry topics = TopicRegistry.open(dir);
+        topics.create(new Topic("t", 1));
+        try (PartitionLogs logs = PartitionLogs.open(dir, topics)) {
+            ListOffsetsHandler handler = new ListOffsetsHandler(logs);
+            assertEquals(new PartitionResult(0, ErrorCode.NONE, -1, 0, 0), find(handler, "t", 0, -1));
+
+            logs.find("t", 0).append(TestBatches.batch(5, new byte[0]));
+            assertEquals(new PartitionResult(0, ErrorCode.NONE, -1, 5, 0), find(handler, "t", 0, -1));
+            assertEquals(new PartitionResult(0, ErrorCode.NONE, -1, 0, 0), find(handler, "t", 0, -2));
+
+            assertEquals(ErrorCode.UNSUPPORTED_FOR_MESSAGE_FORMAT, find(handler, "t", 0, 1234).error());
+            assertEquals(ErrorCode.UNKNOWN_TOPIC_OR_PARTITION, find(handler, "t", 1, -1).error());
+            assertEquals(ErrorCode.UNKNOWN_TOPIC_OR_PARTITION, find(handler, "missing", 0, -1).error());
+        }
+    }
+
+    private static PartitionResult find(ListOffsetsHandler handler, String topic, int partition, long timestamp) {
+        return handler.handle(new ListOffsetsRequest(List.of(new TopicQuery(topic,
+                        List.of(new PartitionQuery(partition, timestamp))))))
+                .topics().get(0).partitions().get(0);
+    }
+}

@@ -14,6 +14,7 @@ public enum ErrorCode {
     INVALID_REPLICATION_FACTOR(38),
     INVALID_REPLICA_ASSIGNMENT(39),
     INVALID_CONFIG(40),
+    UNSUPPORTED_FOR_MESSAGE_FORMAT(43),
     STORAGE_ERROR(56);
 
     private final short code;
