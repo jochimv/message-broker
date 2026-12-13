@@ -22,6 +22,17 @@ public final class ByteWriter {
         writeInt16(value);
     }
 
+    public void writeInt64(long value) {
+        writeInt32((int) (value >>> 32));
+        writeInt32((int) value);
+    }
+
+    /** INT32 length, then the bytes. */
+    public void writeBytes(byte[] bytes) {
+        writeInt32(bytes.length);
+        out.writeBytes(bytes);
+    }
+
     public void writeUnsignedVarint(int value) {
         while ((value & ~0x7F) != 0) {
             out.write((value & 0x7F) | 0x80);

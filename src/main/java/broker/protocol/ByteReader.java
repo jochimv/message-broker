@@ -24,6 +24,11 @@ public final class ByteReader {
         return buffer.get() != 0;
     }
 
+    public byte readInt8() {
+        require(1);
+        return buffer.get();
+    }
+
     public short readInt16() {
         require(Short.BYTES);
         return buffer.getShort();
@@ -32,6 +37,23 @@ public final class ByteReader {
     public int readInt32() {
         require(Integer.BYTES);
         return buffer.getInt();
+    }
+
+    public long readInt64() {
+        require(Long.BYTES);
+        return buffer.getLong();
+    }
+
+    /** INT32 length, then the bytes. Length -1 is null. */
+    public byte[] readNullableBytes() {
+        int length = readInt32();
+        if (length == -1) {
+            return null;
+        }
+        require(length);
+        byte[] bytes = new byte[length];
+        buffer.get(bytes);
+        return bytes;
     }
 
     /** Seven bits per byte, lowest bits first; the high bit means another byte follows. */

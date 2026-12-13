@@ -77,6 +77,30 @@ class PrimitiveTypesTest {
     }
 
     @Test
+    void smallAndLargeIntegersMatchKnownBytes() {
+        assertEncoded("0102030405060708 fffffffffffffffe", w -> {
+            w.writeInt64(0x0102030405060708L);
+            w.writeInt64(-2);
+        });
+        assertEquals(0x0102030405060708L, reader("0102030405060708").readInt64());
+        assertEquals(-2, reader("fffffffffffffffe").readInt64());
+        assertEquals(-1, reader("ff").readInt8());
+        assertThrows(ProtocolException.class, () -> reader("01020304050607").readInt64());
+        assertThrows(ProtocolException.class, () -> reader("").readInt8());
+    }
+
+    @Test
+    void byteArraysMatchKnownBytes() {
+        assertEncoded("00000002 aabb", w -> w.writeBytes(bytes("aabb")));
+        assertArrayEquals(bytes("aabb"), reader("00000002 aabb").readNullableBytes());
+        assertArrayEquals(new byte[0], reader("00000000").readNullableBytes());
+        assertNull(reader("ffffffff").readNullableBytes());
+        for (String bad : List.of("00000003 aabb", "7fffffff aabb", "fffffffe aabb")) {
+            assertThrows(ProtocolException.class, () -> reader(bad).readNullableBytes());
+        }
+    }
+
+    @Test
     void booleansMatchKnownBytes() {
         assertEncoded("01 00", w -> {
             w.writeBoolean(true);
