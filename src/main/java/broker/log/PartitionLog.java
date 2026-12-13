@@ -41,11 +41,16 @@ public final class PartitionLog implements AutoCloseable {
      * @throws IOException if the file cannot be read or is damaged
      */
     public static PartitionLog open(Path directory) throws IOException {
+        boolean isNew = Files.notExists(directory);
         Files.createDirectories(directory);
         Path file = directory.resolve(FILE_NAME);
         FileChannel channel = FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.READ,
                 StandardOpenOption.WRITE);
         try {
+            if (isNew) {
+                Disk.flushDirectory(directory);
+                Disk.flushDirectory(directory.toAbsolutePath().getParent());
+            }
             return new PartitionLog(file, channel, findEnd(file, channel));
         } catch (IOException | RuntimeException e) {
             channel.close();

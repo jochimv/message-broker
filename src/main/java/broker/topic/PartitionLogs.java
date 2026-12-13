@@ -1,0 +1,112 @@
+package broker.topic;
+
+import broker.log.PartitionLog;
+import java.io.IOException;
+import java.lang.System.Logger;
+import java.lang.System.Logger.Level;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
+
+/**
+ * Finds the log of a partition. Existing logs are opened at startup, so damage is reported right away. The log
+ * of an unused partition is created on first use, so that creating a large topic stays cheap.
+ */
+public final class PartitionLogs implements AutoCloseable {
+    private static final Logger LOG = System.getLogger(PartitionLogs.class.getName());
+
+    private record Key(String topic, int partition) {
+    }
+
+    private final Path dataDir;
+    private final TopicRegistry topics;
+    private final Map<Key, PartitionLog> open = new ConcurrentHashMap<>();
+    private final ReentrantLock openLock = new ReentrantLock();
+    private final Map<Key, String> refused = new HashMap<>(); // guarded by openLock
+    private boolean closed; // guarded by openLock
+
+    private PartitionLogs(Path dataDir, TopicRegistry topics) {
+        this.dataDir = dataDir;
+        this.topics = topics;
+    }
+
+    /** Opens the existing logs. A damaged one is reported and stays unavailable; the others keep working. */
+    public static PartitionLogs open(Path dataDir, TopicRegistry topics) {
+        PartitionLogs logs = new PartitionLogs(dataDir, topics);
+        for (Topic topic : topics.all()) {
+            for (int partition = 0; partition < topic.partitionCount(); partition++) {
+                Key key = new Key(topic.name(), partition);
+                if (Files.exists(logs.directory(key))) {
+                    try {
+                        logs.openLog(key);
+                    } catch (IOException e) {
+                        LOG.log(Level.ERROR, "Partition {0}-{1} is unavailable: {2}", key.topic,
+                                String.valueOf(key.partition), e.getMessage());
+                    }
+                }
+            }
+        }
+        return logs;
+    }
+
+    /**
+     * @return the log, or null if there is no such topic or partition
+     * @throws IOException if the log exists but cannot be used
+     */
+    public PartitionLog find(String topicName, int partition) throws IOException {
+        Topic topic = topics.find(topicName);
+        if (topic == null || partition < 0 || partition >= topic.partitionCount()) {
+            return null;
+        }
+        Key key = new Key(topicName, partition);
+        PartitionLog log = open.get(key);
+        return log != null ? log : openLog(key);
+    }
+
+    private PartitionLog openLog(Key key) throws IOException {
+        openLock.lock();
+        try {
+            if (closed) {
+                throw new IOException("The broker is shutting down");
+            }
+            PartitionLog log = open.get(key);
+            if (log != null) {
+                return log;
+            }
+            if (refused.containsKey(key)) {
+                throw new IOException(refused.get(key)); // remembered, so the file is not scanned again every time
+            }
+            try {
+                log = PartitionLog.open(directory(key));
+            } catch (IOException e) {
+                refused.put(key, e.getMessage());
+                throw e;
+            }
+            open.put(key, log);
+            return log;
+        } finally {
+            openLock.unlock();
+        }
+    }
+
+    /** The last hyphen separates the topic from the partition, so different topics never share a directory. */
+    private Path directory(Key key) {
+        return dataDir.resolve(key.topic + "-" + key.partition);
+    }
+
+    @Override
+    public void close() throws IOException {
+        openLock.lock();
+        try {
+            closed = true;
+            for (PartitionLog log : open.values()) {
+                log.close();
+            }
+        } finally {
+            openLock.unlock();
+        }
+    }
+}

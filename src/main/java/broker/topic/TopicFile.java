@@ -1,6 +1,6 @@
 package broker.topic;
 
-import java.io.File;
+import broker.log.Disk;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -21,7 +21,6 @@ import java.util.zip.CRC32C;
 final class TopicFile {
     private static final String FORMAT_LINE = "topics 1\n";
     private static final String CHECKSUM_PREFIX = "crc32c ";
-    private static final boolean WINDOWS = File.separatorChar == '\\';
 
     private final Path file;
 
@@ -81,17 +80,7 @@ final class TopicFile {
             channel.force(true);
         }
         Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        flushDirectory(file.toAbsolutePath().getParent());
-    }
-
-    /** Makes the rename itself durable. Windows cannot open a directory for this. */
-    private static void flushDirectory(Path directory) throws IOException {
-        if (WINDOWS) {
-            return;
-        }
-        try (FileChannel channel = FileChannel.open(directory, StandardOpenOption.READ)) {
-            channel.force(true);
-        }
+        Disk.flushDirectory(file.toAbsolutePath().getParent());
     }
 
     private static String checksumLine(String content) {
