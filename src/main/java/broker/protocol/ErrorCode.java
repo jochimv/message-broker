@@ -15,7 +15,8 @@ public enum ErrorCode {
     INVALID_REPLICA_ASSIGNMENT(39),
     INVALID_CONFIG(40),
     UNSUPPORTED_FOR_MESSAGE_FORMAT(43),
-    STORAGE_ERROR(56);
+    STORAGE_ERROR(56),
+    FETCH_SESSION_ID_NOT_FOUND(70);
 
     private final short code;
 

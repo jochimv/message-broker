@@ -4,6 +4,7 @@ import broker.handler.ApiVersionsHandler;
 import broker.handler.AppendSignal;
 import broker.handler.BrokerIdentity;
 import broker.handler.CreateTopicsHandler;
+import broker.handler.FetchHandler;
 import broker.handler.ListOffsetsHandler;
 import broker.handler.MetadataHandler;
 import broker.handler.ProduceHandler;
@@ -13,6 +14,7 @@ import broker.protocol.ApiVersionsResponse;
 import broker.protocol.ByteReader;
 import broker.protocol.ByteWriter;
 import broker.protocol.CreateTopicsRequest;
+import broker.protocol.FetchRequest;
 import broker.protocol.ListOffsetsRequest;
 import broker.protocol.MetadataRequest;
 import broker.protocol.ProduceRequest;
@@ -26,6 +28,7 @@ import broker.topic.TopicRegistry;
 public final class RequestRouter {
     private final ApiVersionsHandler apiVersionsHandler = new ApiVersionsHandler();
     private final ProduceHandler produceHandler;
+    private final FetchHandler fetchHandler;
     private final ListOffsetsHandler listOffsetsHandler;
     private final MetadataHandler metadataHandler;
     private final CreateTopicsHandler createTopicsHandler;
@@ -33,6 +36,7 @@ public final class RequestRouter {
     public RequestRouter(BrokerIdentity identity, TopicRegistry topics, PartitionLogs logs) {
         AppendSignal signal = new AppendSignal();
         this.produceHandler = new ProduceHandler(logs, signal);
+        this.fetchHandler = new FetchHandler(logs, signal);
         this.listOffsetsHandler = new ListOffsetsHandler(logs);
         this.metadataHandler = new MetadataHandler(identity, topics);
         this.createTopicsHandler = new CreateTopicsHandler(identity, topics);
@@ -73,6 +77,11 @@ public final class RequestRouter {
                     return null;
                 }
                 response.write(out, version);
+            }
+            case FETCH -> {
+                FetchRequest request = FetchRequest.read(in, version);
+                in.expectEnd();
+                fetchHandler.handle(request).write(out, version);
             }
             case LIST_OFFSETS -> {
                 ListOffsetsRequest request = ListOffsetsRequest.read(in, version);
