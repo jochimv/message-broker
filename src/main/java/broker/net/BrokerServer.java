@@ -90,9 +90,11 @@ public final class BrokerServer implements AutoCloseable {
             byte[] request;
             while ((request = frames.readFrame()) != null) {
                 byte[] response = router.route(request);
-                out.writeInt(response.length);
-                out.write(response);
-                out.flush();
+                if (response != null) {
+                    out.writeInt(response.length);
+                    out.write(response);
+                    out.flush();
+                }
             }
         } catch (ProtocolException e) {
             LOG.log(Level.WARNING, "Closing connection from {0}: {1}", peer, e.getMessage());

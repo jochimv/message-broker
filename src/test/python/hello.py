@@ -14,6 +14,7 @@ from confluent_kafka.admin import AdminClient
 from broker_process import Broker
 
 EXPECTED = {
+    "Produce (0) Versions 3..8",
     "Metadata (3) Versions 1..8",
     "ApiVersion (18) Versions 0..3",
     "CreateTopics (19) Versions 2..4",

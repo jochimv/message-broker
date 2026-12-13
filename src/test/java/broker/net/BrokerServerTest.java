@@ -3,6 +3,7 @@ package broker.net;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import broker.handler.BrokerIdentity;
+import broker.topic.PartitionLogs;
 import broker.topic.TopicRegistry;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
@@ -25,7 +26,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 class BrokerServerTest {
     private static final int MAX_REQUEST_BYTES = 1000;
     /** The supported list: entry count, then key, minimum and maximum version of each entry. */
-    private static final String APIS = "00000003 0003 0001 0008 0012 0000 0003 0013 0002 0004".replace(" ", "");
+    private static final String APIS = "00000004 0000 0003 0008 0003 0001 0008 0012 0000 0003 0013 0002 0004".replace(" ", "");
 
     @TempDir
     Path dir;
@@ -35,7 +36,9 @@ class BrokerServerTest {
     @BeforeEach
     void startServer() throws IOException {
         server = BrokerServer.bind("127.0.0.1", 0, MAX_REQUEST_BYTES);
-        server.start(new RequestRouter(new BrokerIdentity(0, "localhost", server.port()), TopicRegistry.open(dir)));
+        TopicRegistry topics = TopicRegistry.open(dir);
+        server.start(new RequestRouter(new BrokerIdentity(0, "localhost", server.port()), topics,
+                PartitionLogs.open(dir, topics)));
     }
 
     @AfterEach

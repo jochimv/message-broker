@@ -1,10 +1,12 @@
 package broker.net;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import broker.handler.BrokerIdentity;
 import broker.protocol.ProtocolException;
+import broker.topic.PartitionLogs;
 import broker.topic.TopicRegistry;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -26,9 +28,9 @@ class RequestRouterTest {
     private static final String V3_REQUEST = "0012 0003 00000007 0002 6d65 00 04 6c6962 04 312e30 00";
 
     // the supported list: entry count, then key, minimum and maximum version of each entry
-    private static final String APIS = "00000003 0003 0001 0008 0012 0000 0003 0013 0002 0004";
+    private static final String APIS = "00000004 0000 0003 0008 0003 0001 0008 0012 0000 0003 0013 0002 0004";
     // the same in the compact encoding: entry count + 1, and empty tags after every entry
-    private static final String COMPACT_APIS = "04 0003 0001 0008 00 0012 0000 0003 00 0013 0002 0004 00";
+    private static final String COMPACT_APIS = "05 0000 0003 0008 00 0003 0001 0008 00 0012 0000 0003 00 0013 0002 0004 00";
 
     @TempDir
     Path dir;
@@ -37,7 +39,15 @@ class RequestRouterTest {
 
     @BeforeEach
     void createRouter() throws IOException {
-        router = new RequestRouter(new BrokerIdentity(0, "host", 9092), TopicRegistry.open(dir));
+        TopicRegistry topics = TopicRegistry.open(dir);
+        router = new RequestRouter(new BrokerIdentity(0, "host", 9092), topics, PartitionLogs.open(dir, topics));
+    }
+
+    @Test
+    void produceWithoutAcknowledgementGetsNoResponse() {
+        // Produce version 3: header, null transactional ID, acks, timeout, no topics
+        assertNull(router.route(bytes("0000 0003 00000007 0002 6d65 ffff 0000 00000000 00000000")));
+        assertResponse("00000007 00000000 00000000", "0000 0003 00000007 0002 6d65 ffff 0001 00000000 00000000");
     }
 
     @Test
@@ -85,7 +95,8 @@ class RequestRouterTest {
             "0012 0000 00000007 0002 6d65 00",    // extra byte after the request
             "0012 0003 00000007 0002 6d65 00 04", // ends inside the software name
             "03e7 0000 00000007 0002 6d65",       // API key 999
-            "0000 0003 00000007 0002 6d65"        // Produce, not implemented yet
+            "0000 0009 00000007 0002 6d65",       // Produce in an unsupported version
+            "0000 0003 00000007 0002 6d65"        // Produce without a body
     })
     void requestsThatCannotBeAnsweredAreRejected(String request) {
         assertThrows(ProtocolException.class, () -> router.route(bytes(request)));

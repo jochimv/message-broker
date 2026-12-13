@@ -1,0 +1,84 @@
+package broker.handler;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import broker.log.TestBatches;
+import broker.protocol.ErrorCode;
+import broker.protocol.ProduceRequest;
+import broker.protocol.ProduceRequest.PartitionData;
+import broker.protocol.ProduceRequest.TopicData;
+import broker.protocol.ProduceResponse.PartitionResult;
+import broker.topic.PartitionLogs;
+import broker.topic.Topic;
+import broker.topic.TopicRegistry;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class ProduceHandlerTest {
+    @TempDir
+    Path dir;
+
+    private PartitionLogs logs;
+    private ProduceHandler handler;
+
+    @BeforeEach
+    void open() throws IOException {
+        TopicRegistry topics = TopicRegistry.open(dir);
+        topics.create(new Topic("t", 3));
+        Files.createDirectory(dir.resolve("t-2"));
+        Files.write(dir.resolve("t-2").resolve("00000000000000000000.log"), new byte[100]); // damaged
+        logs = PartitionLogs.open(dir, topics);
+        handler = new ProduceHandler(logs, new AppendSignal());
+    }
+
+    @AfterEach
+    void close() throws IOException {
+        logs.close();
+    }
+
+    @Test
+    void returnsTheOffsetOfTheFirstMessage() throws IOException {
+        assertEquals(new PartitionResult(0, ErrorCode.NONE, 0, 0, null), produce(1, "t", 0, batch(3)));
+        assertEquals(new PartitionResult(0, ErrorCode.NONE, 3, 0, null), produce(-1, "t", 0, batch(1)));
+        assertEquals(4, logs.find("t", 0).endOffset());
+    }
+
+    @Test
+    void refusesWhatItCannotStore() throws IOException {
+        byte[] damaged = batch(1);
+        damaged[30] ^= 1;
+        assertEquals(ErrorCode.CORRUPT_MESSAGE, produce(1, "t", 0, damaged).error());
+        assertEquals(ErrorCode.CORRUPT_MESSAGE, produce(1, "t", 0, null).error());
+        assertEquals(ErrorCode.INVALID_REQUIRED_ACKS, produce(2, "t", 0, batch(1)).error());
+        assertEquals(ErrorCode.UNKNOWN_TOPIC_OR_PARTITION, produce(1, "t", 3, batch(1)).error());
+        assertEquals(ErrorCode.UNKNOWN_TOPIC_OR_PARTITION, produce(1, "missing", 0, batch(1)).error());
+        assertEquals(ErrorCode.STORAGE_ERROR, produce(1, "t", 2, batch(1)).error());
+        assertEquals(0, logs.find("t", 0).endOffset());
+    }
+
+    @Test
+    void partitionsSucceedOrFailOnTheirOwn() throws IOException {
+        List<PartitionResult> results = handler.handle(new ProduceRequest((short) 1, List.of(new TopicData("t",
+                List.of(new PartitionData(9, batch(1)), new PartitionData(1, batch(2)))))))
+                .topics().get(0).partitions();
+        assertEquals(ErrorCode.UNKNOWN_TOPIC_OR_PARTITION, results.get(0).error());
+        assertEquals(ErrorCode.NONE, results.get(1).error());
+        assertEquals(2, logs.find("t", 1).endOffset());
+    }
+
+    private PartitionResult produce(int acks, String topic, int partition, byte[] records) {
+        return handler.handle(new ProduceRequest((short) acks,
+                        List.of(new TopicData(topic, List.of(new PartitionData(partition, records))))))
+                .topics().get(0).partitions().get(0);
+    }
+
+    private static byte[] batch(int records) {
+        return TestBatches.batch(records, new byte[] {1, 2, 3});
+    }
+}

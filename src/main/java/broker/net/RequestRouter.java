@@ -1,9 +1,11 @@
 package broker.net;
 
 import broker.handler.ApiVersionsHandler;
+import broker.handler.AppendSignal;
 import broker.handler.BrokerIdentity;
 import broker.handler.CreateTopicsHandler;
 import broker.handler.MetadataHandler;
+import broker.handler.ProduceHandler;
 import broker.protocol.ApiKey;
 import broker.protocol.ApiVersionsRequest;
 import broker.protocol.ApiVersionsResponse;
@@ -11,23 +13,29 @@ import broker.protocol.ByteReader;
 import broker.protocol.ByteWriter;
 import broker.protocol.CreateTopicsRequest;
 import broker.protocol.MetadataRequest;
+import broker.protocol.ProduceRequest;
+import broker.protocol.ProduceResponse;
 import broker.protocol.ProtocolException;
 import broker.protocol.RequestHeader;
+import broker.topic.PartitionLogs;
 import broker.topic.TopicRegistry;
 
 /** Decodes one request frame, passes it to its handler and encodes the response frame. */
 public final class RequestRouter {
     private final ApiVersionsHandler apiVersionsHandler = new ApiVersionsHandler();
+    private final ProduceHandler produceHandler;
     private final MetadataHandler metadataHandler;
     private final CreateTopicsHandler createTopicsHandler;
 
-    public RequestRouter(BrokerIdentity identity, TopicRegistry topics) {
+    public RequestRouter(BrokerIdentity identity, TopicRegistry topics, PartitionLogs logs) {
+        AppendSignal signal = new AppendSignal();
+        this.produceHandler = new ProduceHandler(logs, signal);
         this.metadataHandler = new MetadataHandler(identity, topics);
         this.createTopicsHandler = new CreateTopicsHandler(identity, topics);
     }
 
     /**
-     * @return the response without its length
+     * @return the response without its length, or null if the client does not want one
      * @throws ProtocolException if the request is malformed or cannot be answered
      */
     byte[] route(byte[] frame) {
@@ -53,6 +61,15 @@ public final class RequestRouter {
 
         RequestHeader.readClientId(in, api.isFlexible(version));
         switch (api) {
+            case PRODUCE -> {
+                ProduceRequest request = ProduceRequest.read(in);
+                in.expectEnd();
+                ProduceResponse response = produceHandler.handle(request);
+                if (request.acks() == 0) {
+                    return null;
+                }
+                response.write(out, version);
+            }
             case METADATA -> {
                 MetadataRequest request = MetadataRequest.read(in, version);
                 in.expectEnd();
