@@ -3,6 +3,8 @@
 Usage: python src/test/python/messages.py [compression type ...]   (after `mvn verify`)
 """
 
+import pathlib
+import struct
 import sys
 import tempfile
 import time
@@ -14,6 +16,8 @@ from broker_process import Broker
 
 PARTITIONS = 3
 COMPRESSIONS = ["none", "gzip", "snappy", "lz4", "zstd"]
+# This client only sends lz4 to brokers with consumer groups. Until this broker has them, it sends plain batches.
+STORED_AS = {"lz4": "none"}
 MESSAGE_COUNT = 100_000
 
 
@@ -94,6 +98,19 @@ def check_content(confirmed, received):
                                      f"{(m.key(), m.value(), m.headers())} != {message(number)}")
 
 
+def check_stored_compression(data_dir, compression):
+    """The broker must store what the client sent, so some batch has to be marked with this compression type."""
+    types = set()
+    for file in pathlib.Path(data_dir).glob(f"{compression}-*/*.log"):
+        data = file.read_bytes()
+        at = 0
+        while at < len(data):
+            types.add(struct.unpack_from(">h", data, at + 21)[0] & 7)
+            at += struct.unpack_from(">i", data, at + 8)[0] + 12
+    if COMPRESSIONS.index(STORED_AS.get(compression, compression)) not in types:
+        raise AssertionError(f"{compression}: the stored batches have compression types {types}")
+
+
 def main():
     count = MESSAGE_COUNT
     compressions = sys.argv[1:] or COMPRESSIONS
@@ -111,6 +128,7 @@ def main():
                         raise AssertionError(f"{compression}, partition {partition}: wrong confirmations")
                 received = read(broker.address, compression, {p: 0 for p in range(PARTITIONS)}, count)
                 check_content(confirmed[compression], received)
+                check_stored_compression(data_dir, compression)
                 print(f"{compression}: {count} messages in {time.monotonic() - started:.1f} s", flush=True)
         with Broker(data_dir) as broker:
             # After a restart, from the middle of each partition
@@ -119,7 +137,8 @@ def main():
                 starts = {p: entries[0][0] for p, entries in tail.items()}
                 received = read(broker.address, compression, starts, sum(map(len, tail.values())))
                 check_content(tail, received)
-    print(f"OK: {count} messages came back unchanged, also after a restart ({', '.join(compressions)})")
+    names = [f"{c}, stored as {STORED_AS[c]}" if c in STORED_AS else c for c in compressions]
+    print(f"OK: {count} messages came back unchanged, also after a restart ({', '.join(names)})")
 
 
 if __name__ == "__main__":
