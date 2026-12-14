@@ -15,7 +15,7 @@ class BrokerConfigTest {
 
     @Test
     void defaults() throws IOException {
-        assertEquals(new BrokerConfig("127.0.0.1", 9092, "127.0.0.1", 0, Path.of("data"), 104_857_600),
+        assertEquals(new BrokerConfig("127.0.0.1", 9092, "127.0.0.1", 0, Path.of("data"), 134_217_728, 104_857_600),
                 BrokerConfig.load());
     }
 
@@ -23,7 +23,7 @@ class BrokerConfigTest {
     void argumentsOverrideTheFile(@TempDir Path dir) throws IOException {
         Path file = Files.writeString(dir.resolve("broker.properties"),
                 "listen.host=0.0.0.0\nlisten.port=1000\nadvertised.host=example.org\nadvertised.port=3000\n");
-        assertEquals(new BrokerConfig("0.0.0.0", 2000, "example.org", 3000, Path.of("elsewhere"), 104_857_600),
+        assertEquals(new BrokerConfig("0.0.0.0", 2000, "example.org", 3000, Path.of("elsewhere"), 134_217_728, 104_857_600),
                 BrokerConfig.load("--listen.port=2000", "--config=" + file, "--data.dir=elsewhere"));
     }
 
@@ -34,7 +34,8 @@ class BrokerConfigTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"listen.port=1", "--listen.port", "--listen.prot=1", "--listen.port=x",
-            "--listen.port=65536", "--listen.port=-1", "--request.max.bytes=0"})
+            "--listen.port=65536", "--listen.port=-1", "--request.max.bytes=0",
+            "--segment.max.bytes=0"})
     void badArgumentsAreRejected(String argument) {
         assertThrows(IllegalArgumentException.class, () -> BrokerConfig.load(argument));
     }

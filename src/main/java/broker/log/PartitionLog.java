@@ -1,87 +1,84 @@
 package broker.log;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
-import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.stream.Stream;
 
 /**
- * The messages of one partition, in a single file of record batches. Appends are serialised. Readers take no
- * lock and only see batches that are already flushed to disk.
+ * The messages of one partition, split into segment files. Appends are serialised. Readers take no lock and only
+ * see batches that are already flushed to disk.
  */
 public final class PartitionLog implements AutoCloseable {
     /** Leadership never changes on a single server. */
     public static final int LEADER_EPOCH = 0;
 
-    private static final String FILE_NAME = "00000000000000000000.log";
-
-    /** Where the next batch goes. Both values change together, so a reader always gets a matching pair. */
-    private record End(long offset, long position) {
-    }
-
-    private final Path file;
-    private final FileChannel channel;
+    private final Path directory;
+    private final long maxSegmentBytes;
+    /** By first offset. The last one is the only one that grows. */
+    private final ConcurrentSkipListMap<Long, Segment> segments = new ConcurrentSkipListMap<>();
     private final ReentrantLock appendLock = new ReentrantLock();
-    private volatile End end;
+    /** Set after the segment size, so every offset before it can be read. */
+    private volatile long endOffset;
     private boolean failed; // guarded by appendLock
 
-    private PartitionLog(Path file, FileChannel channel, End end) {
-        this.file = file;
-        this.channel = channel;
-        this.end = end;
+    private PartitionLog(Path directory, long maxSegmentBytes) {
+        this.directory = directory;
+        this.maxSegmentBytes = maxSegmentBytes;
     }
 
     /**
      * Opens the log in this directory, creating it if needed.
      *
-     * @throws IOException if the file cannot be read or is damaged
+     * @param maxSegmentBytes a new file starts when the current one would grow over this size
+     * @throws IOException if the files cannot be read or are damaged
      */
-    public static PartitionLog open(Path directory) throws IOException {
-        Files.createDirectories(directory);
-        Path file = directory.resolve(FILE_NAME);
-        boolean isNew = Files.notExists(file);
-        FileChannel channel = FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.READ,
-                StandardOpenOption.WRITE);
+    public static PartitionLog open(Path directory, long maxSegmentBytes) throws IOException {
+        PartitionLog log = new PartitionLog(directory, maxSegmentBytes);
         try {
-            if (isNew) {
-                Disk.flushDirectory(directory);
-                Disk.flushDirectory(directory.toAbsolutePath().getParent());
-            }
-            return new PartitionLog(file, channel, findEnd(file, channel));
+            log.openSegments();
+            return log;
         } catch (IOException | RuntimeException e) {
-            channel.close();
+            log.close();
             throw e;
         }
     }
 
-    /** Walks through all batches, because only they say what the last offset is. */
-    private static End findEnd(Path file, FileChannel channel) throws IOException {
-        long size = channel.size();
-        End end = new End(0, 0);
-        while (end.position < size) {
-            RecordBatch batch = size - end.position < RecordBatch.HEADER_BYTES
-                    ? null : readHeader(channel, end.position);
-            if (batch == null || batch.magic() != RecordBatch.MAGIC || batch.baseOffset() != end.offset
-                    || batch.totalBytes() < RecordBatch.HEADER_BYTES || batch.lastOffsetDelta() < 0
-                    || batch.totalBytes() > size - end.position) {
-                throw new IOException("Damaged batch at position " + end.position + " of " + file);
-            }
-            end = new End(batch.nextOffset(), end.position + batch.totalBytes());
+    private void openSegments() throws IOException {
+        Files.createDirectories(directory);
+        List<Path> files;
+        try (Stream<Path> entries = Files.list(directory)) {
+            files = entries.filter(Segment::isSegmentFile).sorted().toList();
         }
-        return end;
+        if (files.isEmpty()) {
+            segments.put(0L, Segment.create(directory, 0));
+            Disk.flushDirectory(directory.toAbsolutePath().getParent());
+            return;
+        }
+        long expectedOffset = 0;
+        for (Path file : files) {
+            Segment segment = Segment.open(file);
+            segments.put(segment.baseOffset(), segment);
+            if (segment.baseOffset() != expectedOffset) {
+                throw new IOException("Messages are missing: " + file + " should start at offset " + expectedOffset);
+            }
+            expectedOffset = segment.scan();
+        }
+        endOffset = expectedOffset;
     }
 
     public long startOffset() {
-        return 0;
+        return segments.firstKey();
     }
 
     /** The offset that the next message will get. */
     public long endOffset() {
-        return end.offset;
+        return endOffset;
     }
 
     /**
@@ -102,41 +99,39 @@ public final class PartitionLog implements AutoCloseable {
         appendLock.lock();
         try {
             if (failed) {
-                throw new IOException("An earlier write to " + file + " failed. Restart the broker to use it again");
+                throw new IOException("An earlier write to " + directory
+                        + " failed. Restart the broker to use it again");
             }
-            End start = end;
-            long nextOffset = start.offset;
+            long baseOffset = endOffset;
+            long nextOffset = baseOffset;
             for (int at = 0; at < batches.length; ) {
                 RecordBatch.assign(data, at, nextOffset, LEADER_EPOCH);
                 RecordBatch batch = RecordBatch.readHeader(data, at);
                 nextOffset = batch.nextOffset();
                 at += (int) batch.totalBytes();
             }
-            write(data, start.position);
-            end = new End(nextOffset, start.position + batches.length);
-            return start.offset;
+            try {
+                segmentFor(batches.length).append(data);
+            } catch (IOException e) {
+                // It is unknown what reached the disk, and flushing again could wrongly report success.
+                failed = true;
+                throw e;
+            }
+            endOffset = nextOffset;
+            return baseOffset;
         } finally {
             appendLock.unlock();
         }
     }
 
-    private void write(ByteBuffer data, long position) throws IOException {
-        try {
-            long at = position;
-            while (data.hasRemaining()) {
-                at += channel.write(data, at);
-            }
-            channel.force(false);
-        } catch (IOException e) {
-            // It is unknown what reached the disk, and flushing again could wrongly report success.
-            failed = true;
-            try {
-                channel.truncate(position);
-            } catch (IOException truncateFailure) {
-                e.addSuppressed(truncateFailure);
-            }
-            throw e;
+    private Segment segmentFor(int bytes) throws IOException {
+        Segment current = segments.lastEntry().getValue();
+        if (current.size() == 0 || current.size() + bytes <= maxSegmentBytes) {
+            return current;
         }
+        Segment next = Segment.create(directory, endOffset);
+        segments.put(next.baseOffset(), next);
+        return next;
     }
 
     /**
@@ -147,61 +142,62 @@ public final class PartitionLog implements AutoCloseable {
      * @param atLeastOne whether to return the first batch even if it is over the limit
      */
     public byte[] read(long offset, int maxBytes, boolean atLeastOne) throws IOException, OffsetOutOfRangeException {
-        End limit = end;
-        if (offset < startOffset() || offset > limit.offset) {
-            throw new OffsetOutOfRangeException(offset, startOffset(), limit.offset);
+        long end = endOffset;
+        if (offset < startOffset() || offset > end) {
+            throw new OffsetOutOfRangeException(offset, startOffset(), end);
         }
-        if (offset == limit.offset) {
-            return new byte[0];
+        ByteArrayOutputStream result = new ByteArrayOutputStream();
+        if (offset == end) {
+            return result.toByteArray();
         }
-        long position = 0;
-        RecordBatch first = readHeader(channel, position);
-        while (first.nextOffset() <= offset) {
-            position += first.totalBytes();
-            first = readHeader(channel, position);
+        Segment segment = segments.floorEntry(offset).getValue();
+        long position = segment.findPosition(offset);
+        while (true) {
+            boolean reachedEnd = readBatches(segment, position, maxBytes, atLeastOne, result);
+            var next = segments.higherEntry(segment.baseOffset());
+            if (!reachedEnd || next == null) {
+                return result.toByteArray();
+            }
+            segment = next.getValue();
+            position = 0;
         }
-        if (first.totalBytes() > maxBytes && !atLeastOne) {
-            return new byte[0];
-        }
-        int length = (int) Math.max(first.totalBytes(), Math.min(maxBytes, limit.position - position));
-        ByteBuffer data = ByteBuffer.allocate(length);
-        readFully(channel, data, position);
-        return withoutIncompleteBatch(data);
     }
 
-    private static byte[] withoutIncompleteBatch(ByteBuffer data) {
-        int length = data.capacity();
+    /** Adds batches to the result while they fit. Returns whether everything up to the end of the segment did. */
+    private static boolean readBatches(Segment segment, long position, int maxBytes, boolean atLeastOne,
+            ByteArrayOutputStream result) throws IOException {
+        long available = segment.size() - position;
+        if (available == 0) {
+            return true;
+        }
+        long wanted = Math.min(available, maxBytes - result.size());
+        if (atLeastOne && result.size() == 0) {
+            wanted = Math.max(wanted, segment.readHeader(position).totalBytes());
+        }
+        if (wanted < RecordBatch.HEADER_BYTES) {
+            return false;
+        }
+        ByteBuffer data = ByteBuffer.allocate((int) wanted);
+        segment.readFully(data, position);
         int complete = 0;
-        while (length - complete >= RecordBatch.HEADER_BYTES) {
+        while (wanted - complete >= RecordBatch.HEADER_BYTES) {
             long batchBytes = RecordBatch.readHeader(data, complete).totalBytes();
-            if (batchBytes > length - complete) {
+            if (batchBytes > wanted - complete) {
                 break;
             }
             complete += (int) batchBytes;
         }
-        return complete == length ? data.array() : Arrays.copyOf(data.array(), complete);
-    }
-
-    private static RecordBatch readHeader(FileChannel channel, long position) throws IOException {
-        ByteBuffer header = ByteBuffer.allocate(RecordBatch.HEADER_BYTES);
-        readFully(channel, header, position);
-        return RecordBatch.readHeader(header, 0);
-    }
-
-    private static void readFully(FileChannel channel, ByteBuffer target, long position) throws IOException {
-        while (target.hasRemaining()) {
-            int count = channel.read(target, position + target.position());
-            if (count < 0) {
-                throw new IOException("The log file is shorter than expected");
-            }
-        }
+        result.write(data.array(), 0, complete);
+        return complete == available;
     }
 
     @Override
     public void close() throws IOException {
         appendLock.lock();
         try {
-            channel.close();
+            for (Segment segment : segments.values()) {
+                segment.close();
+            }
         } finally {
             appendLock.unlock();
         }

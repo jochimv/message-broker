@@ -24,7 +24,7 @@ class ListOffsetsHandlerTest {
     void findsTheStartAndTheEnd() throws Exception {
         TopicRegistry topics = TopicRegistry.open(dir);
         topics.create(new Topic("t", 1));
-        try (PartitionLogs logs = PartitionLogs.open(dir, topics)) {
+        try (PartitionLogs logs = PartitionLogs.open(dir, topics, 1_000_000)) {
             ListOffsetsHandler handler = new ListOffsetsHandler(logs);
             assertEquals(new PartitionResult(0, ErrorCode.NONE, -1, 0, 0), find(handler, "t", 0, -1));
 

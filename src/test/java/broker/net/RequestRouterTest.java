@@ -40,7 +40,7 @@ class RequestRouterTest {
     @BeforeEach
     void createRouter() throws IOException {
         TopicRegistry topics = TopicRegistry.open(dir);
-        router = new RequestRouter(new BrokerIdentity(0, "host", 9092), topics, PartitionLogs.open(dir, topics));
+        router = new RequestRouter(new BrokerIdentity(0, "host", 9092), topics, PartitionLogs.open(dir, topics, 1_000_000));
     }
 
     @Test

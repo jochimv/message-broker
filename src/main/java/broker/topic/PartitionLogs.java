@@ -23,19 +23,21 @@ public final class PartitionLogs implements AutoCloseable {
 
     private final Path dataDir;
     private final TopicRegistry topics;
+    private final long maxSegmentBytes;
     private final Map<Key, PartitionLog> open = new ConcurrentHashMap<>();
     private final ReentrantLock openLock = new ReentrantLock();
     private final Map<Key, String> refused = new HashMap<>(); // guarded by openLock
     private boolean closed; // guarded by openLock
 
-    private PartitionLogs(Path dataDir, TopicRegistry topics) {
+    private PartitionLogs(Path dataDir, TopicRegistry topics, long maxSegmentBytes) {
         this.dataDir = dataDir;
+        this.maxSegmentBytes = maxSegmentBytes;
         this.topics = topics;
     }
 
     /** Opens the existing logs. A damaged one is reported and stays unavailable; the others keep working. */
-    public static PartitionLogs open(Path dataDir, TopicRegistry topics) {
-        PartitionLogs logs = new PartitionLogs(dataDir, topics);
+    public static PartitionLogs open(Path dataDir, TopicRegistry topics, long maxSegmentBytes) {
+        PartitionLogs logs = new PartitionLogs(dataDir, topics, maxSegmentBytes);
         for (Topic topic : topics.all()) {
             for (int partition = 0; partition < topic.partitionCount(); partition++) {
                 Key key = new Key(topic.name(), partition);
@@ -80,7 +82,7 @@ public final class PartitionLogs implements AutoCloseable {
                 throw new IOException(refused.get(key)); // remembered, so the file is not scanned again every time
             }
             try {
-                log = PartitionLog.open(directory(key));
+                log = PartitionLog.open(directory(key), maxSegmentBytes);
             } catch (IOException e) {
                 refused.put(key, e.getMessage());
                 throw e;

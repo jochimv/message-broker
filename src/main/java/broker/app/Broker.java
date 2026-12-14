@@ -23,7 +23,7 @@ public final class Broker implements AutoCloseable {
         TopicRegistry topics = TopicRegistry.open(config.dataDir());
         // Bound first, because the advertised port may be the one chosen by the system.
         BrokerServer server = BrokerServer.bind(config.listenHost(), config.listenPort(), config.maxRequestBytes());
-        PartitionLogs logs = PartitionLogs.open(config.dataDir(), topics);
+        PartitionLogs logs = PartitionLogs.open(config.dataDir(), topics, config.maxSegmentBytes());
         int advertisedPort = config.advertisedPort() == 0 ? server.port() : config.advertisedPort();
         BrokerIdentity identity = new BrokerIdentity(BROKER_ID, config.advertisedHost(), advertisedPort);
         server.start(new RequestRouter(identity, topics, logs));

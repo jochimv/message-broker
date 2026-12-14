@@ -19,6 +19,7 @@ COMPRESSIONS = ["none", "gzip", "snappy", "lz4", "zstd"]
 # This client only sends lz4 to brokers with consumer groups. Until this broker has them, it sends plain batches.
 STORED_AS = {"lz4": "none"}
 MESSAGE_COUNT = 100_000
+SMALL_SEGMENTS = "--segment.max.bytes=200000"  # so that every check crosses several files
 
 
 def create_topic(address, name, partitions=PARTITIONS):
@@ -116,7 +117,7 @@ def main():
     compressions = sys.argv[1:] or COMPRESSIONS
     with tempfile.TemporaryDirectory() as data_dir:
         confirmed = {}
-        with Broker(data_dir) as broker:
+        with Broker(data_dir, SMALL_SEGMENTS) as broker:
             for compression in compressions:
                 started = time.monotonic()
                 create_topic(broker.address, compression)
@@ -130,7 +131,7 @@ def main():
                 check_content(confirmed[compression], received)
                 check_stored_compression(data_dir, compression)
                 print(f"{compression}: {count} messages in {time.monotonic() - started:.1f} s", flush=True)
-        with Broker(data_dir) as broker:
+        with Broker(data_dir, SMALL_SEGMENTS) as broker:
             # After a restart, from the middle of each partition
             for compression in compressions:
                 tail = {p: entries[len(entries) // 2:] for p, entries in confirmed[compression].items()}

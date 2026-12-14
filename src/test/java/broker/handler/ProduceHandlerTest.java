@@ -33,7 +33,7 @@ class ProduceHandlerTest {
         topics.create(new Topic("t", 3));
         Files.createDirectory(dir.resolve("t-2"));
         Files.write(dir.resolve("t-2").resolve("00000000000000000000.log"), new byte[100]); // damaged
-        logs = PartitionLogs.open(dir, topics);
+        logs = PartitionLogs.open(dir, topics, 1_000_000);
         handler = new ProduceHandler(logs, new AppendSignal());
     }
 

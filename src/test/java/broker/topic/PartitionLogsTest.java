@@ -29,7 +29,7 @@ class PartitionLogsTest {
 
     @Test
     void unknownTopicsAndPartitionsAreNotFound() throws IOException {
-        try (PartitionLogs logs = PartitionLogs.open(dir, topics)) {
+        try (PartitionLogs logs = PartitionLogs.open(dir, topics, 1_000_000)) {
             assertNull(logs.find("missing", 0));
             assertNull(logs.find("a", -1));
             assertNull(logs.find("a", 2));
@@ -38,14 +38,14 @@ class PartitionLogsTest {
 
     @Test
     void everyPartitionHasItsOwnLogThatSurvivesReopening() throws Exception {
-        try (PartitionLogs logs = PartitionLogs.open(dir, topics)) {
+        try (PartitionLogs logs = PartitionLogs.open(dir, topics, 1_000_000)) {
             assertFalse(Files.exists(dir.resolve("a-0"))); // created on first use
             logs.find("a", 0).append(TestBatches.batch(1, new byte[0]));
             logs.find("a", 1).append(TestBatches.batch(2, new byte[0]));
             logs.find("a-1", 0).append(TestBatches.batch(3, new byte[0]));
             assertSame(logs.find("a", 0), logs.find("a", 0));
         }
-        try (PartitionLogs logs = PartitionLogs.open(dir, topics)) {
+        try (PartitionLogs logs = PartitionLogs.open(dir, topics, 1_000_000)) {
             assertEquals(1, logs.find("a", 0).endOffset());
             assertEquals(2, logs.find("a", 1).endOffset());
             assertEquals(3, logs.find("a-1", 0).endOffset());
@@ -56,7 +56,7 @@ class PartitionLogsTest {
     void oneDamagedPartitionDoesNotAffectTheOthers() throws Exception {
         Files.createDirectory(dir.resolve("a-0"));
         Files.write(dir.resolve("a-0").resolve("00000000000000000000.log"), new byte[100]);
-        try (PartitionLogs logs = PartitionLogs.open(dir, topics)) {
+        try (PartitionLogs logs = PartitionLogs.open(dir, topics, 1_000_000)) {
             assertThrows(IOException.class, () -> logs.find("a", 0));
             assertThrows(IOException.class, () -> logs.find("a", 0));
             assertEquals(0, logs.find("a", 1).endOffset());

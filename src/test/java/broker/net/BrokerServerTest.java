@@ -38,7 +38,7 @@ class BrokerServerTest {
         server = BrokerServer.bind("127.0.0.1", 0, MAX_REQUEST_BYTES);
         TopicRegistry topics = TopicRegistry.open(dir);
         server.start(new RequestRouter(new BrokerIdentity(0, "localhost", server.port()), topics,
-                PartitionLogs.open(dir, topics)));
+                PartitionLogs.open(dir, topics, 1_000_000)));
     }
 
     @AfterEach

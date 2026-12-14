@@ -44,7 +44,7 @@ class FetchHandlerTest {
     void open() throws IOException {
         TopicRegistry topics = TopicRegistry.open(dir);
         topics.create(new Topic("t", 3));
-        logs = PartitionLogs.open(dir, topics);
+        logs = PartitionLogs.open(dir, topics, 1_000_000);
         AppendSignal signal = new AppendSignal();
         producer = new ProduceHandler(logs, signal);
         handler = new FetchHandler(logs, signal);

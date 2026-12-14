@@ -14,15 +14,16 @@ import java.util.Set;
  * @param advertisedPort the port that clients are told to connect to, or 0 for the port it listens on
  */
 public record BrokerConfig(String listenHost, int listenPort, String advertisedHost, int advertisedPort,
-        Path dataDir, int maxRequestBytes) {
+        Path dataDir, int maxSegmentBytes, int maxRequestBytes) {
     private static final String LISTEN_HOST = "listen.host";
     private static final String LISTEN_PORT = "listen.port";
     private static final String MAX_REQUEST_BYTES = "request.max.bytes";
     private static final String ADVERTISED_HOST = "advertised.host";
     private static final String ADVERTISED_PORT = "advertised.port";
     private static final String DATA_DIR = "data.dir";
-    private static final Set<String> NAMES =
-            Set.of(LISTEN_HOST, LISTEN_PORT, ADVERTISED_HOST, ADVERTISED_PORT, DATA_DIR, MAX_REQUEST_BYTES);
+    private static final String MAX_SEGMENT_BYTES = "segment.max.bytes";
+    private static final Set<String> NAMES = Set.of(LISTEN_HOST, LISTEN_PORT, ADVERTISED_HOST, ADVERTISED_PORT,
+            DATA_DIR, MAX_SEGMENT_BYTES, MAX_REQUEST_BYTES);
     private static final String CONFIG_ARGUMENT = "config";
 
     /** @throws IllegalArgumentException if a setting is unknown or has an invalid value */
@@ -62,6 +63,7 @@ public record BrokerConfig(String listenHost, int listenPort, String advertisedH
                 advertisedHost,
                 intSetting(settings, ADVERTISED_PORT, 0, 0, 65_535),
                 Path.of(settings.getProperty(DATA_DIR, "data")),
+                intSetting(settings, MAX_SEGMENT_BYTES, 128 * 1024 * 1024, 1, Integer.MAX_VALUE),
                 intSetting(settings, MAX_REQUEST_BYTES, 100 * 1024 * 1024, 1, Integer.MAX_VALUE));
     }
 
