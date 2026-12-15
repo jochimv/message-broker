@@ -113,7 +113,7 @@ public final class PartitionLog implements AutoCloseable {
                 at += (int) batch.totalBytes();
             }
             try {
-                segmentFor(batches.length).append(data);
+                segmentFor(batches.length).append(data, baseOffset);
             } catch (IOException e) {
                 // It is unknown what reached the disk, and flushing again could wrongly report success.
                 failed = true;

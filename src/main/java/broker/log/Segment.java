@@ -22,6 +22,7 @@ final class Segment implements AutoCloseable {
     private final long baseOffset;
     private final Path file;
     private final FileChannel channel;
+    private final OffsetIndex index = new OffsetIndex();
     private volatile long size;
 
     private Segment(long baseOffset, Path file, FileChannel channel) {
@@ -90,6 +91,7 @@ final class Segment implements AutoCloseable {
                 if (!batch.isIntact(chunk, at, nextOffset, PartitionLog.LEADER_EPOCH)) {
                     break;
                 }
+                index.add(nextOffset, position + at);
                 nextOffset = batch.nextOffset();
                 at += (int) batch.totalBytes();
             }
@@ -129,8 +131,8 @@ final class Segment implements AutoCloseable {
         return file;
     }
 
-    /** Adds the data to the end and flushes it. After a failure nothing of it is visible. */
-    void append(ByteBuffer data) throws IOException {
+    /** Adds batches that start at the offset, and flushes them. After a failure nothing of them is visible. */
+    void append(ByteBuffer data, long firstOffset) throws IOException {
         long start = size;
         long position = start;
         try {
@@ -147,11 +149,12 @@ final class Segment implements AutoCloseable {
             throw e;
         }
         size = position;
+        index.add(firstOffset, start);
     }
 
     /** Finds the batch that contains the offset. The caller makes sure that this segment has one. */
     long findPosition(long offset) throws IOException {
-        long position = 0;
+        long position = index.floorPosition(offset);
         RecordBatch batch = readHeader(position);
         while (batch.nextOffset() <= offset) {
             position += batch.totalBytes();
