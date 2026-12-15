@@ -153,8 +153,10 @@ public final class PartitionLog implements AutoCloseable {
         Segment segment = segments.floorEntry(offset).getValue();
         long position = segment.findPosition(offset);
         while (true) {
-            boolean reachedEnd = readBatches(segment, position, maxBytes, atLeastOne, result);
+            // Looked up first: once a next segment exists, this one is complete and its size is final. The other
+            // way around, messages added to this one in between would be skipped.
             var next = segments.higherEntry(segment.baseOffset());
+            boolean reachedEnd = readBatches(segment, position, maxBytes, atLeastOne, result);
             if (!reachedEnd || next == null) {
                 return result.toByteArray();
             }

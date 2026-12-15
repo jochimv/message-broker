@@ -197,6 +197,35 @@ class PartitionLogTest {
         }
     }
 
+    /** Every third append starts a new segment here, so readers often reach the end of one while the next appears. */
+    @Test
+    void readersNeverSkipMessagesWhileSegmentsAreAdded() throws Exception {
+        int appends = 2000;
+        try (PartitionLog log = PartitionLog.open(dir, 250);
+                ExecutorService executor = Executors.newFixedThreadPool(4)) {
+            List<Future<Void>> readers = new ArrayList<>();
+            for (int r = 0; r < 3; r++) {
+                readers.add(executor.submit(() -> {
+                    long next = 0;
+                    while (next < appends) {
+                        ByteBuffer data = ByteBuffer.wrap(log.read(next, 1_000_000, true));
+                        for (int at = 0; at < data.limit(); at += 100) {
+                            assertEquals(next, data.getLong(at));
+                            next++;
+                        }
+                    }
+                    return null;
+                }));
+            }
+            for (int i = 0; i < appends; i++) {
+                log.append(TestBatches.batch(1, new byte[39]));
+            }
+            for (Future<Void> reader : readers) {
+                reader.get();
+            }
+        }
+    }
+
     @Test
     void startsANewSegmentWhenTheCurrentOneIsFull() throws Exception {
         try (PartitionLog log = PartitionLog.open(dir, 250)) {
