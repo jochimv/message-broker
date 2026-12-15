@@ -8,8 +8,8 @@ import java.util.zip.CRC32C;
  *
  * @param totalBytes the size of the whole batch; a long, because a damaged length can be any number
  */
-record RecordBatch(long baseOffset, long totalBytes, byte magic, int crc, short attributes, int lastOffsetDelta,
-        long maxTimestamp, int recordCount) {
+record RecordBatch(long baseOffset, long totalBytes, int leaderEpoch, byte magic, int crc, short attributes,
+        int lastOffsetDelta, long maxTimestamp, int recordCount) {
     static final int HEADER_BYTES = 61;
     static final byte MAGIC = 2;
 
@@ -34,6 +34,7 @@ record RecordBatch(long baseOffset, long totalBytes, byte magic, int crc, short 
         return new RecordBatch(
                 buffer.getLong(at),
                 buffer.getInt(at + LENGTH_AT) + (long) BYTES_BEFORE_LENGTH_COUNTS,
+                buffer.getInt(at + LEADER_EPOCH_AT),
                 buffer.get(at + MAGIC_AT),
                 buffer.getInt(at + CRC_AT),
                 buffer.getShort(at + ATTRIBUTES_AT),
@@ -80,6 +81,16 @@ record RecordBatch(long baseOffset, long totalBytes, byte magic, int crc, short 
             throw new InvalidBatchException("The record count does not match the last offset");
         }
         return batch;
+    }
+
+    /**
+     * Returns whether the batch at the given index of a log file is complete, undamaged and has the right offset.
+     * The caller makes sure that at least the header is there.
+     */
+    boolean isIntact(ByteBuffer data, int at, long expectedOffset, int expectedLeaderEpoch) {
+        return magic == MAGIC && baseOffset == expectedOffset && leaderEpoch == expectedLeaderEpoch
+                && totalBytes >= HEADER_BYTES && totalBytes <= data.limit() - at && lastOffsetDelta >= 0
+                && hasValidCrc(data, at);
     }
 
     /** Both fields sit before the part covered by the checksum, which therefore stays valid. */

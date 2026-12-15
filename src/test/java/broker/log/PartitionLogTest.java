@@ -9,7 +9,6 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -261,15 +260,5 @@ class PartitionLogTest {
         try (Stream<Path> files = Files.list(dir)) {
             return files.map(file -> file.getFileName().toString()).sorted().toList();
         }
-    }
-
-    @Test
-    void damagedFileIsRefused() throws Exception {
-        try (PartitionLog log = PartitionLog.open(dir, ONE_SEGMENT)) {
-            log.append(TestBatches.batch(1, new byte[10]));
-        }
-        Files.write(dir.resolve("00000000000000000000.log"), new byte[] {1, 2, 3},
-                StandardOpenOption.APPEND);
-        assertThrows(IOException.class, () -> PartitionLog.open(dir, ONE_SEGMENT));
     }
 }

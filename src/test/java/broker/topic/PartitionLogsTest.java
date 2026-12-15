@@ -56,6 +56,7 @@ class PartitionLogsTest {
     void oneDamagedPartitionDoesNotAffectTheOthers() throws Exception {
         Files.createDirectory(dir.resolve("a-0"));
         Files.write(dir.resolve("a-0").resolve("00000000000000000000.log"), new byte[100]);
+        Files.createFile(dir.resolve("a-0").resolve("00000000000000000005.log")); // so the first is not the last
         try (PartitionLogs logs = PartitionLogs.open(dir, topics, 1_000_000)) {
             assertThrows(IOException.class, () -> logs.find("a", 0));
             assertThrows(IOException.class, () -> logs.find("a", 0));

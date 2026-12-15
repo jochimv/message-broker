@@ -1,6 +1,8 @@
 package broker.log;
 
 import java.io.IOException;
+import java.lang.System.Logger;
+import java.lang.System.Logger.Level;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.Path;
@@ -11,7 +13,11 @@ import java.nio.file.StandardOpenOption;
  * disk, so readers never see more than that.
  */
 final class Segment implements AutoCloseable {
+    private static final Logger LOG = System.getLogger(Segment.class.getName());
     private static final String SUFFIX = ".log";
+    private static final int SCAN_CHUNK_BYTES = 1024 * 1024;
+    /** The largest array that every Java runtime can allocate. */
+    private static final int MAX_BATCH_BYTES = Integer.MAX_VALUE - 8;
 
     private final long baseOffset;
     private final Path file;
@@ -61,24 +67,51 @@ final class Segment implements AutoCloseable {
     }
 
     /**
-     * Walks through all batches, because only they say what the last offset is.
+     * Checks all batches from the beginning.
      *
+     * @param cutDamagedEnd what to do at the first incomplete or damaged batch: cut the file there, which is
+     *     right for the last segment, because a crash can leave a half-written batch; or refuse the file
      * @return the offset after the last message
-     * @throws IOException if the file cannot be read or is damaged
+     * @throws IOException if the file cannot be read, or is damaged and may not be cut
      */
-    long scan() throws IOException {
+    long scan(boolean cutDamagedEnd) throws IOException {
         long fileSize = channel.size();
         long position = 0;
         long nextOffset = baseOffset;
+        long chunkBytes = SCAN_CHUNK_BYTES;
         while (position < fileSize) {
-            RecordBatch batch = fileSize - position < RecordBatch.HEADER_BYTES ? null : readHeader(position);
-            if (batch == null || batch.magic() != RecordBatch.MAGIC || batch.baseOffset() != nextOffset
-                    || batch.totalBytes() < RecordBatch.HEADER_BYTES || batch.lastOffsetDelta() < 0
-                    || batch.totalBytes() > fileSize - position) {
-                throw new IOException("Damaged batch at position " + position + " of " + file);
+            ByteBuffer chunk = ByteBuffer.allocate((int) Math.min(chunkBytes, fileSize - position));
+            readFully(chunk, position);
+            chunkBytes = SCAN_CHUNK_BYTES;
+            int at = 0;
+            RecordBatch batch = null;
+            while (chunk.limit() - at >= RecordBatch.HEADER_BYTES) {
+                batch = RecordBatch.readHeader(chunk, at);
+                if (!batch.isIntact(chunk, at, nextOffset, PartitionLog.LEADER_EPOCH)) {
+                    break;
+                }
+                nextOffset = batch.nextOffset();
+                at += (int) batch.totalBytes();
             }
-            nextOffset = batch.nextOffset();
-            position += batch.totalBytes();
+            position += at;
+            if (at > 0) {
+                continue; // the rest of the chunk is read again as the start of the next one
+            }
+            boolean continuesAfterChunk = batch != null && batch.totalBytes() > chunk.limit()
+                    && batch.totalBytes() <= Math.min(fileSize - position, MAX_BATCH_BYTES);
+            if (continuesAfterChunk) {
+                chunkBytes = batch.totalBytes();
+                continue;
+            }
+            if (!cutDamagedEnd) {
+                throw new IOException("Damaged batch at position " + position + " of " + file
+                        + ". Later segments exist, so this is not the result of a crash");
+            }
+            LOG.log(Level.WARNING, "Removing " + (fileSize - position) + " damaged or incomplete bytes from the end of "
+                    + file + ". The next message gets offset " + nextOffset);
+            channel.truncate(position);
+            channel.force(true);
+            break;
         }
         size = position;
         return nextOffset;

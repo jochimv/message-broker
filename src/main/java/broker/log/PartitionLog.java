@@ -33,7 +33,8 @@ public final class PartitionLog implements AutoCloseable {
     }
 
     /**
-     * Opens the log in this directory, creating it if needed.
+     * Opens the log in this directory, creating it if needed. All batches are checked. A damaged end of the last
+     * segment is what a crash leaves behind, so it is removed. Damage anywhere else is an error.
      *
      * @param maxSegmentBytes a new file starts when the current one would grow over this size
      * @throws IOException if the files cannot be read or are damaged
@@ -67,7 +68,8 @@ public final class PartitionLog implements AutoCloseable {
             if (segment.baseOffset() != expectedOffset) {
                 throw new IOException("Messages are missing: " + file + " should start at offset " + expectedOffset);
             }
-            expectedOffset = segment.scan();
+            boolean isLast = file.equals(files.get(files.size() - 1));
+            expectedOffset = segment.scan(isLast);
         }
         endOffset = expectedOffset;
     }
