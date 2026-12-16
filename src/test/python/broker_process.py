@@ -5,19 +5,30 @@ import pathlib
 import re
 import subprocess
 import threading
+import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
+
+
+def _command(data_dir, arguments):
+    java = os.path.join(os.environ["JAVA_HOME"], "bin", "java") if "JAVA_HOME" in os.environ else "java"
+    return [java, "-jar", str(ROOT / "target" / "broker.jar"), "--listen.port=0", f"--data.dir={data_dir}",
+            *arguments]
+
+
+def kill_during_startup(data_dir, seconds, *arguments):
+    """Starts a broker and kills it after the given time, whether or not it is ready."""
+    process = subprocess.Popen(_command(data_dir, arguments), stderr=subprocess.DEVNULL)
+    time.sleep(seconds)
+    process.kill()
+    process.wait()
 
 
 class Broker:
     """A broker process on a free port. Use it in a `with` block, which kills it at the end."""
 
     def __init__(self, data_dir, *arguments):
-        java = os.path.join(os.environ["JAVA_HOME"], "bin", "java") if "JAVA_HOME" in os.environ else "java"
-        self.process = subprocess.Popen(
-            [java, "-jar", str(ROOT / "target" / "broker.jar"), "--listen.port=0", f"--data.dir={data_dir}",
-             *arguments],
-            stderr=subprocess.PIPE, text=True)
+        self.process = subprocess.Popen(_command(data_dir, arguments), stderr=subprocess.PIPE, text=True)
         self.log = []
         for line in self.process.stderr:
             self.log.append(line.rstrip())
