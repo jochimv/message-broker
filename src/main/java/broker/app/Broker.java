@@ -11,32 +11,47 @@ import java.io.IOException;
 public final class Broker implements AutoCloseable {
     private static final int BROKER_ID = 0;
 
-    private final BrokerServer server;
+    private final DirectoryLock lock;
     private final PartitionLogs logs;
+    private final BrokerServer server;
 
-    private Broker(BrokerServer server, PartitionLogs logs) {
-        this.server = server;
+    private Broker(DirectoryLock lock, PartitionLogs logs, BrokerServer server) {
+        this.lock = lock;
         this.logs = logs;
+        this.server = server;
     }
 
     public static Broker start(BrokerConfig config) throws IOException {
-        TopicRegistry topics = TopicRegistry.open(config.dataDir());
-        // Bound first, because the advertised port may be the one chosen by the system.
-        BrokerServer server = BrokerServer.bind(config.listenHost(), config.listenPort(), config.maxRequestBytes());
-        PartitionLogs logs = PartitionLogs.open(config.dataDir(), topics, config.maxSegmentBytes());
-        int advertisedPort = config.advertisedPort() == 0 ? server.port() : config.advertisedPort();
-        BrokerIdentity identity = new BrokerIdentity(BROKER_ID, config.advertisedHost(), advertisedPort);
-        server.start(new RequestRouter(identity, topics, logs));
-        return new Broker(server, logs);
+        DirectoryLock lock = DirectoryLock.acquire(config.dataDir());
+        PartitionLogs logs = null;
+        try {
+            TopicRegistry topics = TopicRegistry.open(config.dataDir());
+            logs = PartitionLogs.open(config.dataDir(), topics, config.maxSegmentBytes());
+            // Bound before the rest, because the advertised port may be the one chosen by the system.
+            BrokerServer server =
+                    BrokerServer.bind(config.listenHost(), config.listenPort(), config.maxRequestBytes());
+            int advertisedPort = config.advertisedPort() == 0 ? server.port() : config.advertisedPort();
+            BrokerIdentity identity = new BrokerIdentity(BROKER_ID, config.advertisedHost(), advertisedPort);
+            server.start(new RequestRouter(identity, topics, logs));
+            return new Broker(lock, logs, server);
+        } catch (IOException | RuntimeException e) {
+            if (logs != null) {
+                logs.close();
+            }
+            lock.close();
+            throw e;
+        }
     }
 
     public int port() {
         return server.port();
     }
 
+    /** Stops serving first and releases the directory last. */
     @Override
     public void close() throws IOException {
-        server.close();
-        logs.close();
+        try (lock; logs; server) {
+            // closed in reverse order, even if closing one of them fails
+        }
     }
 }
