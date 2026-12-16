@@ -41,9 +41,9 @@ final class Segment implements AutoCloseable {
     }
 
     /** Creates an empty segment that survives a power loss. */
-    static Segment create(Path directory, long baseOffset) throws IOException {
+    static Segment create(Path directory, long baseOffset, FileOpener opener) throws IOException {
         Path file = directory.resolve(fileName(baseOffset));
-        FileChannel channel = FileChannel.open(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.READ,
+        FileChannel channel = opener.open(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.READ,
                 StandardOpenOption.WRITE);
         try {
             Disk.flushDirectory(directory);
@@ -55,7 +55,7 @@ final class Segment implements AutoCloseable {
     }
 
     /** Opens an existing file. It appears empty until {@link #scan} has checked it. */
-    static Segment open(Path file) throws IOException {
+    static Segment open(Path file, FileOpener opener) throws IOException {
         String name = file.getFileName().toString();
         long baseOffset;
         try {
@@ -64,7 +64,7 @@ final class Segment implements AutoCloseable {
             throw new IOException("Invalid log file name " + file, e);
         }
         return new Segment(baseOffset, file,
-                FileChannel.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE));
+                opener.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE));
     }
 
     /**

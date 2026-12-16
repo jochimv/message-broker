@@ -3,6 +3,7 @@ package broker.log;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -20,6 +21,7 @@ public final class PartitionLog implements AutoCloseable {
 
     private final Path directory;
     private final long maxSegmentBytes;
+    private final FileOpener opener;
     /** By first offset. The last one is the only one that grows. */
     private final ConcurrentSkipListMap<Long, Segment> segments = new ConcurrentSkipListMap<>();
     private final ReentrantLock appendLock = new ReentrantLock();
@@ -27,7 +29,8 @@ public final class PartitionLog implements AutoCloseable {
     private volatile long endOffset;
     private boolean failed; // guarded by appendLock
 
-    private PartitionLog(Path directory, long maxSegmentBytes) {
+    private PartitionLog(Path directory, long maxSegmentBytes, FileOpener opener) {
+        this.opener = opener;
         this.directory = directory;
         this.maxSegmentBytes = maxSegmentBytes;
     }
@@ -40,7 +43,11 @@ public final class PartitionLog implements AutoCloseable {
      * @throws IOException if the files cannot be read or are damaged
      */
     public static PartitionLog open(Path directory, long maxSegmentBytes) throws IOException {
-        PartitionLog log = new PartitionLog(directory, maxSegmentBytes);
+        return open(directory, maxSegmentBytes, FileChannel::open);
+    }
+
+    static PartitionLog open(Path directory, long maxSegmentBytes, FileOpener opener) throws IOException {
+        PartitionLog log = new PartitionLog(directory, maxSegmentBytes, opener);
         try {
             log.openSegments();
             return log;
@@ -57,13 +64,13 @@ public final class PartitionLog implements AutoCloseable {
             files = entries.filter(Segment::isSegmentFile).sorted().toList();
         }
         if (files.isEmpty()) {
-            segments.put(0L, Segment.create(directory, 0));
+            segments.put(0L, Segment.create(directory, 0, opener));
             Disk.flushDirectory(directory.toAbsolutePath().getParent());
             return;
         }
         long expectedOffset = 0;
         for (Path file : files) {
-            Segment segment = Segment.open(file);
+            Segment segment = Segment.open(file, opener);
             segments.put(segment.baseOffset(), segment);
             if (segment.baseOffset() != expectedOffset) {
                 throw new IOException("Messages are missing: " + file + " should start at offset " + expectedOffset);
@@ -131,7 +138,7 @@ public final class PartitionLog implements AutoCloseable {
         if (current.size() == 0 || current.size() + bytes <= maxSegmentBytes) {
             return current;
         }
-        Segment next = Segment.create(directory, endOffset);
+        Segment next = Segment.create(directory, endOffset, opener);
         segments.put(next.baseOffset(), next);
         return next;
     }
