@@ -28,7 +28,7 @@ class PartitionLogTest {
 
     @Test
     void newLogIsEmpty() throws Exception {
-        try (PartitionLog log = PartitionLog.open(dir, ONE_SEGMENT)) {
+        try (PartitionLog log = PartitionLog.open(dir, LogSettings.flushAlways(ONE_SEGMENT))) {
             assertEquals(0, log.endOffset());
             assertEquals(0, log.read(0, NO_LIMIT, true).length);
         }
@@ -38,7 +38,7 @@ class PartitionLogTest {
     void readsReturnTheWholeBatchThatContainsTheOffset() throws Exception {
         byte[] first = TestBatches.batch(3, new byte[] {1});
         byte[] second = TestBatches.batch(2, new byte[] {2, 2});
-        try (PartitionLog log = PartitionLog.open(dir, ONE_SEGMENT)) {
+        try (PartitionLog log = PartitionLog.open(dir, LogSettings.flushAlways(ONE_SEGMENT))) {
             assertEquals(0, log.append(first.clone()));
             assertEquals(3, log.append(second.clone()));
             assertEquals(5, log.endOffset());
@@ -56,7 +56,7 @@ class PartitionLogTest {
 
     @Test
     void offsetsOutsideTheLogAreRefused() throws Exception {
-        try (PartitionLog log = PartitionLog.open(dir, ONE_SEGMENT)) {
+        try (PartitionLog log = PartitionLog.open(dir, LogSettings.flushAlways(ONE_SEGMENT))) {
             log.append(TestBatches.batch(2, new byte[0]));
             assertThrows(OffsetOutOfRangeException.class, () -> log.read(-1, NO_LIMIT, true));
             assertThrows(OffsetOutOfRangeException.class, () -> log.read(3, NO_LIMIT, true));
@@ -67,7 +67,7 @@ class PartitionLogTest {
     void severalBatchesInOneAppendGetConsecutiveOffsets() throws Exception {
         byte[] a = TestBatches.batch(3, new byte[] {1});
         byte[] b = TestBatches.batch(1, new byte[] {2});
-        try (PartitionLog log = PartitionLog.open(dir, ONE_SEGMENT)) {
+        try (PartitionLog log = PartitionLog.open(dir, LogSettings.flushAlways(ONE_SEGMENT))) {
             assertEquals(0, log.append(TestBatches.join(a, b)));
             assertEquals(4, log.endOffset());
             assertArrayEquals(TestBatches.stored(b, 3), log.read(3, NO_LIMIT, true));
@@ -79,7 +79,7 @@ class PartitionLogTest {
         byte[] good = TestBatches.batch(1, new byte[] {1});
         byte[] bad = TestBatches.batch(1, new byte[] {2});
         bad[bad.length - 1] ^= 1;
-        try (PartitionLog log = PartitionLog.open(dir, ONE_SEGMENT)) {
+        try (PartitionLog log = PartitionLog.open(dir, LogSettings.flushAlways(ONE_SEGMENT))) {
             assertThrows(InvalidBatchException.class, () -> log.append(TestBatches.join(good, bad)));
             assertThrows(InvalidBatchException.class, () -> log.append(new byte[0]));
             assertEquals(0, log.endOffset());
@@ -90,7 +90,7 @@ class PartitionLogTest {
     @Test
     void sizeLimitCutsBetweenBatches() throws Exception {
         byte[] batch = TestBatches.batch(1, new byte[39]); // 100 bytes
-        try (PartitionLog log = PartitionLog.open(dir, ONE_SEGMENT)) {
+        try (PartitionLog log = PartitionLog.open(dir, LogSettings.flushAlways(ONE_SEGMENT))) {
             for (int i = 0; i < 5; i++) {
                 log.append(batch.clone());
             }
@@ -111,7 +111,7 @@ class PartitionLogTest {
         long maxSegmentBytes = 1 + random.nextInt(5000);
         List<byte[]> model = new ArrayList<>();
         long end = 0;
-        PartitionLog log = PartitionLog.open(dir, maxSegmentBytes);
+        PartitionLog log = PartitionLog.open(dir, LogSettings.flushAlways(maxSegmentBytes));
         try {
             for (int step = 0; step < 3000; step++) {
                 String context = "seed " + seed + ", step " + step;
@@ -132,7 +132,7 @@ class PartitionLogTest {
                             log.read(offset, maxBytes, atLeastOne), context);
                 } else {
                     log.close();
-                    log = PartitionLog.open(dir, maxSegmentBytes);
+                    log = PartitionLog.open(dir, LogSettings.flushAlways(maxSegmentBytes));
                 }
                 assertEquals(end, log.endOffset(), context);
             }
@@ -161,7 +161,7 @@ class PartitionLogTest {
     void readersSeeOnlyCompleteBatchesWhileSeveralWritersAppend() throws Exception {
         int writers = 4;
         int appendsPerWriter = 100;
-        try (PartitionLog log = PartitionLog.open(dir, 1000);
+        try (PartitionLog log = PartitionLog.open(dir, LogSettings.flushAlways(1000));
                 ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
             List<Future<List<Long>>> written = new ArrayList<>();
             for (int w = 0; w < writers; w++) {
@@ -200,7 +200,7 @@ class PartitionLogTest {
     @Test
     void readersNeverSkipMessagesWhileSegmentsAreAdded() throws Exception {
         int appends = 2000;
-        try (PartitionLog log = PartitionLog.open(dir, 250);
+        try (PartitionLog log = PartitionLog.open(dir, LogSettings.flushAlways(250));
                 ExecutorService executor = Executors.newFixedThreadPool(4)) {
             List<Future<Void>> readers = new ArrayList<>();
             for (int r = 0; r < 3; r++) {
@@ -227,7 +227,7 @@ class PartitionLogTest {
 
     @Test
     void startsANewSegmentWhenTheCurrentOneIsFull() throws Exception {
-        try (PartitionLog log = PartitionLog.open(dir, 250)) {
+        try (PartitionLog log = PartitionLog.open(dir, LogSettings.flushAlways(250))) {
             for (int i = 0; i < 5; i++) {
                 log.append(TestBatches.batch(10, new byte[39])); // 100 bytes
             }
@@ -237,7 +237,7 @@ class PartitionLogTest {
         assertEquals(List.of("00000000000000000000.log", "00000000000000000020.log", "00000000000000000040.log",
                 "00000000000000000050.log", "00000000000000000051.log"), segmentFiles());
 
-        try (PartitionLog log = PartitionLog.open(dir, 250)) {
+        try (PartitionLog log = PartitionLog.open(dir, LogSettings.flushAlways(250))) {
             assertEquals(52, log.endOffset());
             assertEquals(1061, log.read(0, NO_LIMIT, true).length); // reads continue across segments
             assertEquals(300, log.read(19, 350, true).length);
@@ -247,13 +247,13 @@ class PartitionLogTest {
 
     @Test
     void missingSegmentIsRefused() throws Exception {
-        try (PartitionLog log = PartitionLog.open(dir, 1)) {
+        try (PartitionLog log = PartitionLog.open(dir, LogSettings.flushAlways(1))) {
             for (int i = 0; i < 3; i++) {
                 log.append(TestBatches.batch(1, new byte[10]));
             }
         }
         Files.delete(dir.resolve("00000000000000000001.log"));
-        assertThrows(IOException.class, () -> PartitionLog.open(dir, 1));
+        assertThrows(IOException.class, () -> PartitionLog.open(dir, LogSettings.flushAlways(1)));
     }
 
     private List<String> segmentFiles() throws IOException {

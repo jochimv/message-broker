@@ -2,6 +2,7 @@ package broker.handler;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import broker.log.LogSettings;
 import broker.log.TestBatches;
 import broker.protocol.ErrorCode;
 import broker.protocol.ListOffsetsRequest;
@@ -24,7 +25,7 @@ class ListOffsetsHandlerTest {
     void findsTheStartAndTheEnd() throws Exception {
         TopicRegistry topics = TopicRegistry.open(dir);
         topics.create(new Topic("t", 1));
-        try (PartitionLogs logs = PartitionLogs.open(dir, topics, 1_000_000)) {
+        try (PartitionLogs logs = PartitionLogs.open(dir, topics, LogSettings.flushAlways(1_000_000))) {
             ListOffsetsHandler handler = new ListOffsetsHandler(logs);
             assertEquals(new PartitionResult(0, ErrorCode.NONE, -1, 0, 0), find(handler, "t", 0, -1));
 

@@ -26,7 +26,7 @@ public final class Broker implements AutoCloseable {
         PartitionLogs logs = null;
         try {
             TopicRegistry topics = TopicRegistry.open(config.dataDir());
-            logs = PartitionLogs.open(config.dataDir(), topics, config.maxSegmentBytes());
+            logs = PartitionLogs.open(config.dataDir(), topics, config.logSettings());
             // Bound before the rest, because the advertised port may be the one chosen by the system.
             BrokerServer server =
                     BrokerServer.bind(config.listenHost(), config.listenPort(), config.maxRequestBytes());

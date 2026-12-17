@@ -62,13 +62,13 @@ class RecoveryTest {
 
     private void assertOnlyLastBatchRemoved(String context) throws Exception {
         byte[] kept = TestBatches.join(FIRST, SECOND);
-        try (PartitionLog log = PartitionLog.open(dir, NO_LIMIT)) {
+        try (PartitionLog log = PartitionLog.open(dir, LogSettings.flushAlways(NO_LIMIT))) {
             assertEquals(5, log.endOffset(), context);
             assertArrayEquals(kept, log.read(0, NO_LIMIT, true), context);
             assertArrayEquals(kept, Files.readAllBytes(file), context);
             assertEquals(5, log.append(TestBatches.batch(1, new byte[] {1})), context);
         }
-        try (PartitionLog log = PartitionLog.open(dir, NO_LIMIT)) {
+        try (PartitionLog log = PartitionLog.open(dir, LogSettings.flushAlways(NO_LIMIT))) {
             assertEquals(6, log.endOffset(), context);
         }
     }
@@ -77,7 +77,7 @@ class RecoveryTest {
     void intactLogIsNotChanged() throws Exception {
         byte[] all = TestBatches.join(FIRST, SECOND, LAST);
         Files.write(file, all);
-        try (PartitionLog log = PartitionLog.open(dir, NO_LIMIT)) {
+        try (PartitionLog log = PartitionLog.open(dir, LogSettings.flushAlways(NO_LIMIT))) {
             assertEquals(9, log.endOffset());
         }
         assertArrayEquals(all, Files.readAllBytes(file));
@@ -87,13 +87,13 @@ class RecoveryTest {
     void batchesLargerThanTheScanChunkAreKept() throws Exception {
         byte[] records = new byte[2_500_000];
         new Random(1).nextBytes(records);
-        try (PartitionLog log = PartitionLog.open(dir, NO_LIMIT)) {
+        try (PartitionLog log = PartitionLog.open(dir, LogSettings.flushAlways(NO_LIMIT))) {
             for (int i = 0; i < 3; i++) {
                 log.append(TestBatches.batch(1, new byte[700_000]));
                 log.append(TestBatches.batch(1, records));
             }
         }
-        try (PartitionLog log = PartitionLog.open(dir, NO_LIMIT)) {
+        try (PartitionLog log = PartitionLog.open(dir, LogSettings.flushAlways(NO_LIMIT))) {
             assertEquals(6, log.endOffset());
         }
     }
@@ -106,11 +106,11 @@ class RecoveryTest {
             byte[] changed = older.clone();
             changed[i] ^= 0x10;
             Files.write(file, changed);
-            assertThrows(IOException.class, () -> PartitionLog.open(dir, NO_LIMIT), "changed byte " + i);
+            assertThrows(IOException.class, () -> PartitionLog.open(dir, LogSettings.flushAlways(NO_LIMIT)), "changed byte " + i);
             assertArrayEquals(changed, Files.readAllBytes(file));
         }
         Files.write(file, older);
-        try (PartitionLog log = PartitionLog.open(dir, NO_LIMIT)) {
+        try (PartitionLog log = PartitionLog.open(dir, LogSettings.flushAlways(NO_LIMIT))) {
             assertEquals(9, log.endOffset());
         }
     }
@@ -119,10 +119,10 @@ class RecoveryTest {
     void crashRightAfterStartingASegmentIsHarmless() throws Exception {
         Files.write(file, TestBatches.join(FIRST, SECOND));
         Files.createFile(dir.resolve("00000000000000000005.log"));
-        try (PartitionLog log = PartitionLog.open(dir, NO_LIMIT)) {
+        try (PartitionLog log = PartitionLog.open(dir, LogSettings.flushAlways(NO_LIMIT))) {
             assertEquals(5, log.append(TestBatches.batch(1, new byte[] {1})));
         }
-        try (PartitionLog log = PartitionLog.open(dir, NO_LIMIT)) {
+        try (PartitionLog log = PartitionLog.open(dir, LogSettings.flushAlways(NO_LIMIT))) {
             assertEquals(6, log.endOffset());
         }
     }

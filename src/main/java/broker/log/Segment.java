@@ -9,8 +9,8 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 
 /**
- * One file of a partition log. Only the newest segment grows. Its size counts only batches that are flushed to
- * disk, so readers never see more than that.
+ * One file of a partition log. Only the newest segment grows. Its size counts only batches that are completely
+ * written, and flushed if every append is flushed, so readers never see more than that.
  */
 final class Segment implements AutoCloseable {
     private static final Logger LOG = System.getLogger(Segment.class.getName());
@@ -131,15 +131,17 @@ final class Segment implements AutoCloseable {
         return file;
     }
 
-    /** Adds batches that start at the offset, and flushes them. After a failure nothing of them is visible. */
-    void append(ByteBuffer data, long firstOffset) throws IOException {
+    /** Adds batches that start at the offset. After a failure nothing of them is visible. */
+    void append(ByteBuffer data, long firstOffset, boolean flush) throws IOException {
         long start = size;
         long position = start;
         try {
             while (data.hasRemaining()) {
                 position += channel.write(data, position);
             }
-            channel.force(false);
+            if (flush) {
+                channel.force(false);
+            }
         } catch (IOException e) {
             try {
                 channel.truncate(start);
@@ -150,6 +152,10 @@ final class Segment implements AutoCloseable {
         }
         size = position;
         index.add(firstOffset, start);
+    }
+
+    void flush() throws IOException {
+        channel.force(false);
     }
 
     /** Finds the batch that contains the offset. The caller makes sure that this segment has one. */

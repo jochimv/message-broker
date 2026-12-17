@@ -13,14 +13,14 @@ import java.util.stream.Stream;
 
 /**
  * The messages of one partition, split into segment files. Appends are serialised. Readers take no lock and only
- * see batches that are already flushed to disk.
+ * see confirmed batches.
  */
 public final class PartitionLog implements AutoCloseable {
     /** Leadership never changes on a single server. */
     public static final int LEADER_EPOCH = 0;
 
     private final Path directory;
-    private final long maxSegmentBytes;
+    private final LogSettings settings;
     private final FileOpener opener;
     /** By first offset. The last one is the only one that grows. */
     private final ConcurrentSkipListMap<Long, Segment> segments = new ConcurrentSkipListMap<>();
@@ -28,26 +28,26 @@ public final class PartitionLog implements AutoCloseable {
     /** Set after the segment size, so every offset before it can be read. */
     private volatile long endOffset;
     private boolean failed; // guarded by appendLock
+    private boolean unflushed; // guarded by appendLock
 
-    private PartitionLog(Path directory, long maxSegmentBytes, FileOpener opener) {
+    private PartitionLog(Path directory, LogSettings settings, FileOpener opener) {
         this.opener = opener;
         this.directory = directory;
-        this.maxSegmentBytes = maxSegmentBytes;
+        this.settings = settings;
     }
 
     /**
      * Opens the log in this directory, creating it if needed. All batches are checked. A damaged end of the last
      * segment is what a crash leaves behind, so it is removed. Damage anywhere else is an error.
      *
-     * @param maxSegmentBytes a new file starts when the current one would grow over this size
      * @throws IOException if the files cannot be read or are damaged
      */
-    public static PartitionLog open(Path directory, long maxSegmentBytes) throws IOException {
-        return open(directory, maxSegmentBytes, FileChannel::open);
+    public static PartitionLog open(Path directory, LogSettings settings) throws IOException {
+        return open(directory, settings, FileChannel::open);
     }
 
-    static PartitionLog open(Path directory, long maxSegmentBytes, FileOpener opener) throws IOException {
-        PartitionLog log = new PartitionLog(directory, maxSegmentBytes, opener);
+    static PartitionLog open(Path directory, LogSettings settings, FileOpener opener) throws IOException {
+        PartitionLog log = new PartitionLog(directory, settings, opener);
         try {
             log.openSegments();
             return log;
@@ -91,7 +91,8 @@ public final class PartitionLog implements AutoCloseable {
     }
 
     /**
-     * Stores one or more batches and returns after they are on disk. Either all of them are stored or none.
+     * Stores one or more batches, either all of them or none. With the default settings they are on disk when
+     * this returns.
      *
      * @param batches the data from the producer; the offsets in it are overwritten
      * @return the offset of the first message
@@ -107,10 +108,7 @@ public final class PartitionLog implements AutoCloseable {
 
         appendLock.lock();
         try {
-            if (failed) {
-                throw new IOException("An earlier write to " + directory
-                        + " failed. Restart the broker to use it again");
-            }
+            requireUsable();
             long baseOffset = endOffset;
             long nextOffset = baseOffset;
             for (int at = 0; at < batches.length; ) {
@@ -120,7 +118,8 @@ public final class PartitionLog implements AutoCloseable {
                 at += (int) batch.totalBytes();
             }
             try {
-                segmentFor(batches.length).append(data, baseOffset);
+                segmentFor(batches.length).append(data, baseOffset, settings.flushesEveryAppend());
+                unflushed = !settings.flushesEveryAppend();
             } catch (IOException e) {
                 // It is unknown what reached the disk, and flushing again could wrongly report success.
                 failed = true;
@@ -133,11 +132,39 @@ public final class PartitionLog implements AutoCloseable {
         }
     }
 
+    /** Writes everything confirmed so far to disk. Only needed if appends are not flushed. */
+    public void flush() throws IOException {
+        appendLock.lock();
+        try {
+            requireUsable();
+            flushIfNeeded();
+        } catch (IOException e) {
+            failed = true;
+            throw e;
+        } finally {
+            appendLock.unlock();
+        }
+    }
+
+    private void flushIfNeeded() throws IOException {
+        if (unflushed) {
+            segments.lastEntry().getValue().flush();
+            unflushed = false;
+        }
+    }
+
+    private void requireUsable() throws IOException {
+        if (failed) {
+            throw new IOException("An earlier write to " + directory + " failed. Restart the broker to use it again");
+        }
+    }
+
     private Segment segmentFor(int bytes) throws IOException {
         Segment current = segments.lastEntry().getValue();
-        if (current.size() == 0 || current.size() + bytes <= maxSegmentBytes) {
+        if (current.size() == 0 || current.size() + bytes <= settings.maxSegmentBytes()) {
             return current;
         }
+        flushIfNeeded(); // recovery only expects damage in the last segment
         Segment next = Segment.create(directory, endOffset, opener);
         segments.put(next.baseOffset(), next);
         return next;
@@ -205,6 +232,16 @@ public final class PartitionLog implements AutoCloseable {
     @Override
     public void close() throws IOException {
         appendLock.lock();
+        try {
+            if (!failed) {
+                flushIfNeeded();
+            }
+        } finally {
+            closeSegments();
+        }
+    }
+
+    private void closeSegments() throws IOException {
         try {
             for (Segment segment : segments.values()) {
                 segment.close();

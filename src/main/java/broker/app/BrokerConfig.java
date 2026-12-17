@@ -1,5 +1,6 @@
 package broker.app;
 
+import broker.log.LogSettings;
 import java.io.IOException;
 import java.io.Reader;
 import java.nio.file.Files;
@@ -14,16 +15,18 @@ import java.util.Set;
  * @param advertisedPort the port that clients are told to connect to, or 0 for the port it listens on
  */
 public record BrokerConfig(String listenHost, int listenPort, String advertisedHost, int advertisedPort,
-        Path dataDir, int maxSegmentBytes, int maxRequestBytes) {
+        Path dataDir, LogSettings logSettings, int maxRequestBytes) {
     private static final String LISTEN_HOST = "listen.host";
     private static final String LISTEN_PORT = "listen.port";
     private static final String MAX_REQUEST_BYTES = "request.max.bytes";
     private static final String ADVERTISED_HOST = "advertised.host";
     private static final String ADVERTISED_PORT = "advertised.port";
     private static final String DATA_DIR = "data.dir";
+    private static final String FLUSH = "flush";
+    private static final String FLUSH_INTERVAL = "flush.interval.ms";
     private static final String MAX_SEGMENT_BYTES = "segment.max.bytes";
     private static final Set<String> NAMES = Set.of(LISTEN_HOST, LISTEN_PORT, ADVERTISED_HOST, ADVERTISED_PORT,
-            DATA_DIR, MAX_SEGMENT_BYTES, MAX_REQUEST_BYTES);
+            DATA_DIR, MAX_SEGMENT_BYTES, FLUSH, FLUSH_INTERVAL, MAX_REQUEST_BYTES);
     private static final String CONFIG_ARGUMENT = "config";
 
     /** @throws IllegalArgumentException if a setting is unknown or has an invalid value */
@@ -63,8 +66,21 @@ public record BrokerConfig(String listenHost, int listenPort, String advertisedH
                 advertisedHost,
                 intSetting(settings, ADVERTISED_PORT, 0, 0, 65_535),
                 Path.of(settings.getProperty(DATA_DIR, "data")),
-                intSetting(settings, MAX_SEGMENT_BYTES, 128 * 1024 * 1024, 1, Integer.MAX_VALUE),
+                new LogSettings(
+                        intSetting(settings, MAX_SEGMENT_BYTES, 128 * 1024 * 1024, 1, Integer.MAX_VALUE),
+                        flushInterval(settings)),
                 intSetting(settings, MAX_REQUEST_BYTES, 100 * 1024 * 1024, 1, Integer.MAX_VALUE));
+    }
+
+    /** Returns 0 for flush=always, which is the default. */
+    private static int flushInterval(Properties settings) {
+        String mode = settings.getProperty(FLUSH, "always");
+        int interval = intSetting(settings, FLUSH_INTERVAL, 1000, 1, Integer.MAX_VALUE);
+        return switch (mode) {
+            case "always" -> 0;
+            case "interval" -> interval;
+            default -> throw new IllegalArgumentException(FLUSH + " must be always or interval, not: " + mode);
+        };
     }
 
     private static int intSetting(Properties settings, String name, int defaultValue, int min, int max) {

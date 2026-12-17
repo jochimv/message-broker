@@ -1,9 +1,11 @@
 package broker.topic;
 
+import broker.log.LogSettings;
 import broker.log.PartitionLog;
 import java.io.IOException;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
+import java.nio.channels.ClosedChannelException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
@@ -23,21 +25,21 @@ public final class PartitionLogs implements AutoCloseable {
 
     private final Path dataDir;
     private final TopicRegistry topics;
-    private final long maxSegmentBytes;
+    private final LogSettings settings;
     private final Map<Key, PartitionLog> open = new ConcurrentHashMap<>();
     private final ReentrantLock openLock = new ReentrantLock();
     private final Map<Key, String> refused = new HashMap<>(); // guarded by openLock
     private boolean closed; // guarded by openLock
 
-    private PartitionLogs(Path dataDir, TopicRegistry topics, long maxSegmentBytes) {
+    private PartitionLogs(Path dataDir, TopicRegistry topics, LogSettings settings) {
         this.dataDir = dataDir;
-        this.maxSegmentBytes = maxSegmentBytes;
+        this.settings = settings;
         this.topics = topics;
     }
 
     /** Opens the existing logs. A damaged one is reported and stays unavailable; the others keep working. */
-    public static PartitionLogs open(Path dataDir, TopicRegistry topics, long maxSegmentBytes) {
-        PartitionLogs logs = new PartitionLogs(dataDir, topics, maxSegmentBytes);
+    public static PartitionLogs open(Path dataDir, TopicRegistry topics, LogSettings settings) {
+        PartitionLogs logs = new PartitionLogs(dataDir, topics, settings);
         for (Topic topic : topics.all()) {
             for (int partition = 0; partition < topic.partitionCount(); partition++) {
                 Key key = new Key(topic.name(), partition);
@@ -51,7 +53,39 @@ public final class PartitionLogs implements AutoCloseable {
                 }
             }
         }
+        if (!settings.flushesEveryAppend()) {
+            Thread.ofPlatform().daemon().name("flusher").start(logs::flushRegularly);
+        }
         return logs;
+    }
+
+    private void flushRegularly() {
+        try {
+            while (true) {
+                Thread.sleep(settings.flushIntervalMillis());
+                openLock.lock();
+                try {
+                    if (closed) {
+                        return;
+                    }
+                } finally {
+                    openLock.unlock();
+                }
+                open.forEach(PartitionLogs::flush);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static void flush(Key key, PartitionLog log) {
+        try {
+            log.flush();
+        } catch (ClosedChannelException e) {
+            LOG.log(Level.DEBUG, "Closed while flushing");
+        } catch (IOException e) {
+            LOG.log(Level.ERROR, "Cannot flush {0}-{1}: {2}", key.topic, String.valueOf(key.partition), e.getMessage());
+        }
     }
 
     /**
@@ -82,7 +116,7 @@ public final class PartitionLogs implements AutoCloseable {
                 throw new IOException(refused.get(key)); // remembered, so the file is not scanned again every time
             }
             try {
-                log = PartitionLog.open(directory(key), maxSegmentBytes);
+                log = PartitionLog.open(directory(key), settings);
             } catch (IOException e) {
                 refused.put(key, e.getMessage());
                 throw e;

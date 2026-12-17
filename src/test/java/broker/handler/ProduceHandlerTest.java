@@ -2,6 +2,7 @@ package broker.handler;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import broker.log.LogSettings;
 import broker.log.TestBatches;
 import broker.protocol.ErrorCode;
 import broker.protocol.ProduceRequest;
@@ -34,7 +35,7 @@ class ProduceHandlerTest {
         Files.createDirectory(dir.resolve("t-2"));
         Files.write(dir.resolve("t-2").resolve("00000000000000000000.log"), new byte[100]); // damaged
         Files.createFile(dir.resolve("t-2").resolve("00000000000000000005.log")); // so the first is not the last
-        logs = PartitionLogs.open(dir, topics, 1_000_000);
+        logs = PartitionLogs.open(dir, topics, LogSettings.flushAlways(1_000_000));
         handler = new ProduceHandler(logs, new AppendSignal());
     }
 

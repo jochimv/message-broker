@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import broker.log.LogSettings;
 import broker.log.TestBatches;
 import broker.protocol.ErrorCode;
 import broker.protocol.FetchRequest;
@@ -44,7 +45,7 @@ class FetchHandlerTest {
     void open() throws IOException {
         TopicRegistry topics = TopicRegistry.open(dir);
         topics.create(new Topic("t", 3));
-        logs = PartitionLogs.open(dir, topics, 1_000_000);
+        logs = PartitionLogs.open(dir, topics, LogSettings.flushAlways(1_000_000));
         AppendSignal signal = new AppendSignal();
         producer = new ProduceHandler(logs, signal);
         handler = new FetchHandler(logs, signal);

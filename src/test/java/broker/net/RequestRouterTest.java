@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import broker.handler.BrokerIdentity;
+import broker.log.LogSettings;
 import broker.protocol.ProtocolException;
 import broker.topic.PartitionLogs;
 import broker.topic.TopicRegistry;
@@ -40,7 +41,7 @@ class RequestRouterTest {
     @BeforeEach
     void createRouter() throws IOException {
         TopicRegistry topics = TopicRegistry.open(dir);
-        router = new RequestRouter(new BrokerIdentity(0, "host", 9092), topics, PartitionLogs.open(dir, topics, 1_000_000));
+        router = new RequestRouter(new BrokerIdentity(0, "host", 9092), topics, PartitionLogs.open(dir, topics, LogSettings.flushAlways(1_000_000)));
     }
 
     @Test
