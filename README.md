@@ -1,0 +1,118 @@
+# broker
+
+A small message broker that works with Kafka clients. It runs as a single server, stores messages on disk and has
+no runtime dependencies besides Java 21.
+
+It is a learning project, written from the public protocol documentation. It is not ready for production.
+
+## What it does
+
+- Creates topics with one or more partitions
+- Stores messages from ordinary producers and confirms them once they are on disk
+- Returns them in the same order, from any offset, and lets readers wait for new messages
+- Accepts messages without compression and with gzip, snappy, lz4 or zstd
+- Keeps every confirmed message when the process is killed, and removes half-written ones at the next start
+
+## Build and run
+
+You need JDK 21 and Maven.
+
+```
+mvn verify
+java -jar target/broker.jar
+```
+
+The broker now listens on `127.0.0.1:9092` and stores its data in `./data`. For example, with Python and
+`pip install confluent-kafka`:
+
+```python
+from confluent_kafka import Consumer, Producer, TopicPartition
+from confluent_kafka.admin import AdminClient, NewTopic
+
+server = {"bootstrap.servers": "127.0.0.1:9092"}
+
+admin = AdminClient(server)
+admin.create_topics([NewTopic("hello", num_partitions=1, replication_factor=1)])["hello"].result()
+
+producer = Producer(server)
+producer.produce("hello", b"first message")
+producer.flush()
+
+consumer = Consumer(server | {"group.id": "unused", "enable.auto.commit": False})
+consumer.assign([TopicPartition("hello", 0, 0)])
+print(consumer.poll(10).value())
+consumer.close()
+```
+
+## Settings
+
+Pass settings as `--name=value`, or put `name=value` lines in a file and pass `--config=path`. Arguments win over
+the file.
+
+| Name | Default | Meaning |
+|---|---|---|
+| `listen.host` | `127.0.0.1` | Address to listen on |
+| `listen.port` | `9092` | Port to listen on; 0 picks a free one |
+| `advertised.host` | `listen.host` | Host that clients are told to connect to. Required when listening on `0.0.0.0` |
+| `advertised.port` | `listen.port` | Port that clients are told to connect to |
+| `data.dir` | `data` | Where topics and messages are stored |
+| `segment.max.bytes` | `134217728` | A partition starts a new file when the current one would grow over this size |
+| `flush` | `always` | `always` flushes messages to disk before confirming them. `interval` flushes in the background, which is faster, but **a power loss can lose confirmed messages** |
+| `flush.interval.ms` | `1000` | How often `flush=interval` flushes |
+| `request.max.bytes` | `104857600` | Larger requests close the connection |
+
+## Supported requests
+
+| Request | Versions |
+|---|---|
+| Produce | 3 to 8 |
+| Fetch | 4 to 11 |
+| ListOffsets | 1 to 5 |
+| Metadata | 1 to 8 |
+| ApiVersions | 0 to 3 |
+| CreateTopics | 2 to 4 |
+
+## Limitations
+
+- There is one server and no replication. If its disk is lost, the messages are lost.
+- There are no consumer groups and no stored offsets. Consumers must use `assign()` with explicit offsets.
+- There are no transactions and no idempotent producers. A producer that retries after a lost connection can store
+  a message twice.
+- Topics cannot be deleted or changed, and messages are never removed, so the disk fills up eventually.
+- Topic settings are refused. Offsets cannot be looked up by time.
+- There is no encryption and no authentication. Do not make the broker reachable from the internet.
+- Idle connections are never closed, and their number is not limited.
+- Starting reads and checks every stored message, so it takes longer the more data there is.
+- If a message in an older file is damaged, that partition stays unavailable. The log says which file it is.
+- Some clients, such as `confluent-kafka`, only use lz4 with brokers that have consumer groups. With this one they
+  send those messages uncompressed.
+- Development and testing happened on Windows so far, although Linux is the intended platform.
+
+## Tests
+
+`mvn verify` runs the Java tests. They compare the protocol with bytes written by hand from the documentation, and
+the storage with a simple list in memory. They also damage log files at every byte and simulate power losses.
+
+The checks in `src/test/python` start the built broker and use a real client:
+
+```
+pip install -r src/test/python/requirements.txt
+python src/test/python/hello.py                # connects and reads the supported versions
+python src/test/python/topics.py               # creates topics, also across a restart
+python src/test/python/messages.py             # 100,000 messages with each compression type
+python src/test/python/concurrent_clients.py   # several producers and readers at the same time
+python src/test/python/crash.py 200            # kills the broker 200 times and checks the data
+```
+
+`crash.py` prints a seed when it fails. Pass it as the second argument to repeat the same random decisions.
+
+## Code
+
+| Package | Responsibility |
+|---|---|
+| `broker.app` | Settings and startup |
+| `broker.net` | Connections, one virtual thread each, and splitting them into requests |
+| `broker.protocol` | Reading requests and writing responses, for each version |
+| `broker.handler` | What each request does |
+| `broker.topic` | The list of topics, and the log of each partition |
+| `broker.log` | Files on disk: segments, search by offset, recovery |
