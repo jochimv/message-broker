@@ -47,9 +47,15 @@ public final class ByteReader {
     /** INT32 length, then the bytes. Length -1 is null. */
     public byte[] readNullableBytes() {
         int length = readInt32();
-        if (length == -1) {
-            return null;
-        }
+        return length == -1 ? null : readBytes(length);
+    }
+
+    /** INT32 length, then the bytes. */
+    public byte[] readBytes() {
+        return readBytes(readInt32());
+    }
+
+    private byte[] readBytes(int length) {
         require(length);
         byte[] bytes = new byte[length];
         buffer.get(bytes);
