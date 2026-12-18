@@ -28,18 +28,18 @@ import java.util.concurrent.locks.ReentrantLock;
  * background thread: each request first removes the members whose time is up, and requests that wait wake up when
  * the next time limit passes.
  */
-final class Group {
+public final class Group {
     private enum State { EMPTY, JOINING, SYNCING, STABLE }
 
     /** A way to divide partitions that a member supports, with data that only the members understand. */
-    record Protocol(String name, byte[] metadata) {
+    public record Protocol(String name, byte[] metadata) {
     }
 
-    record MemberMetadata(String memberId, byte[] metadata) {
+    public record MemberMetadata(String memberId, byte[] metadata) {
     }
 
     /** @param members everybody in the group for the leader, and nobody for the others */
-    record JoinResult(ErrorCode error, int generation, String protocol, String leaderId, String memberId,
+    public record JoinResult(ErrorCode error, int generation, String protocol, String leaderId, String memberId,
             List<MemberMetadata> members) {
 
         static JoinResult failed(ErrorCode error, String memberId) {
@@ -47,14 +47,14 @@ final class Group {
         }
     }
 
-    record SyncResult(ErrorCode error, byte[] assignment) {
+    public record SyncResult(ErrorCode error, byte[] assignment) {
 
         static SyncResult failed(ErrorCode error) {
             return new SyncResult(error, new byte[0]);
         }
     }
 
-    interface CommitAction {
+    public interface CommitAction {
         void run() throws IOException;
     }
 
@@ -126,7 +126,7 @@ final class Group {
      * @param reserveId whether a new member first only gets an ID and has to join again with it. That way a client
      *     that lost the connection does not leave an unknown member behind.
      */
-    JoinResult join(String memberId, String clientId, boolean reserveId, int sessionTimeoutMillis,
+    public JoinResult join(String memberId, String clientId, boolean reserveId, int sessionTimeoutMillis,
             int rebalanceTimeoutMillis, String type, List<Protocol> protocols) throws InterruptedException {
         lock.lock();
         try {
@@ -181,7 +181,7 @@ final class Group {
     /**
      * Returns the partitions of this member. The leader passes the partitions of everybody; the others wait for it.
      */
-    SyncResult sync(int memberGeneration, String memberId, Map<String, byte[]> assignments)
+    public SyncResult sync(int memberGeneration, String memberId, Map<String, byte[]> assignments)
             throws InterruptedException {
         lock.lock();
         try {
@@ -220,7 +220,7 @@ final class Group {
     }
 
     /** Shows that the member is alive, and tells it when it has to join again. */
-    ErrorCode heartbeat(int memberGeneration, String memberId) {
+    public ErrorCode heartbeat(int memberGeneration, String memberId) {
         lock.lock();
         try {
             long now = System.nanoTime();
@@ -235,7 +235,7 @@ final class Group {
         }
     }
 
-    ErrorCode leave(String memberId) {
+    public ErrorCode leave(String memberId) {
         lock.lock();
         try {
             long now = System.nanoTime();
@@ -259,7 +259,7 @@ final class Group {
      *
      * @param memberGeneration negative, with an empty member ID, for a consumer that does not take part in groups
      */
-    ErrorCode commit(int memberGeneration, String memberId, CommitAction action) throws IOException {
+    public ErrorCode commit(int memberGeneration, String memberId, CommitAction action) throws IOException {
         lock.lock();
         try {
             long now = System.nanoTime();

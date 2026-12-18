@@ -1,0 +1,131 @@
+package broker.handler;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import broker.group.GroupCoordinator;
+import broker.group.OffsetStore;
+import broker.protocol.ErrorCode;
+import broker.protocol.FindCoordinatorRequest;
+import broker.protocol.HeartbeatRequest;
+import broker.protocol.JoinGroupRequest;
+import broker.protocol.JoinGroupResponse;
+import broker.protocol.LeaveGroupRequest;
+import broker.protocol.OffsetCommitRequest;
+import broker.protocol.OffsetCommitRequest.PartitionCommit;
+import broker.protocol.OffsetCommitRequest.TopicCommit;
+import broker.protocol.OffsetCommitResponse;
+import broker.protocol.OffsetFetchRequest;
+import broker.protocol.OffsetFetchRequest.TopicQuery;
+import broker.protocol.OffsetFetchResponse.PartitionResult;
+import broker.protocol.SyncGroupRequest;
+import broker.topic.Topic;
+import broker.topic.TopicRegistry;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class GroupHandlersTest {
+    @TempDir
+    Path dir;
+
+    private OffsetStore store;
+    private GroupHandler groups;
+    private GroupOffsetsHandler offsets;
+
+    @BeforeEach
+    void open() throws IOException {
+        TopicRegistry topics = TopicRegistry.open(dir);
+        topics.create(new Topic("t", 2));
+        store = OffsetStore.open(dir);
+        GroupCoordinator coordinator = new GroupCoordinator();
+        groups = new GroupHandler(new BrokerIdentity(0, "h", 9092), coordinator);
+        offsets = new GroupOffsetsHandler(topics, coordinator, store);
+    }
+
+    @AfterEach
+    void close() throws IOException {
+        store.close();
+    }
+
+    @Test
+    void thisBrokerManagesEveryGroupButNoTransactions() {
+        var response = groups.findCoordinator(new FindCoordinatorRequest("g", (byte) 0));
+        assertEquals(ErrorCode.NONE, response.error());
+        assertEquals("h", response.host());
+        assertEquals(9092, response.port());
+        assertEquals(ErrorCode.INVALID_REQUEST,
+                groups.findCoordinator(new FindCoordinatorRequest("g", (byte) 1)).error());
+    }
+
+    @Test
+    void refusesInvalidJoins() {
+        assertEquals(ErrorCode.INVALID_GROUP_ID, join("", 6000, null).error());
+        assertEquals(ErrorCode.INVALID_SESSION_TIMEOUT, join("g", 999, null).error());
+        assertEquals(ErrorCode.INVALID_SESSION_TIMEOUT, join("g", Integer.MAX_VALUE, null).error());
+    }
+
+    @Test
+    void memberIdStaysShortEnoughToSend() {
+        assertTrue(join("g", 6000, "x".repeat(30_000)).memberId().length() < 300);
+        assertTrue(join("h", 6000, null).memberId().startsWith("member-"));
+    }
+
+    @Test
+    void groupsNobodyJoinedHaveNoMembers() {
+        assertEquals(ErrorCode.UNKNOWN_MEMBER_ID, groups.heartbeat(new HeartbeatRequest("g", 1, "m")).error());
+        assertEquals(ErrorCode.UNKNOWN_MEMBER_ID, groups.leave(new LeaveGroupRequest("g", "m")).error());
+        assertEquals(ErrorCode.UNKNOWN_MEMBER_ID, groups.sync(new SyncGroupRequest("g", 1, "m", Map.of())).error());
+    }
+
+    @Test
+    void committedOffsetsCanBeFetched() {
+        assertEquals(List.of(ErrorCode.NONE, ErrorCode.NONE), commit("g", -1, "",
+                new PartitionCommit(0, 5, "note"), new PartitionCommit(1, 6, null)));
+        PartitionResult first = new PartitionResult(0, 5, "note", ErrorCode.NONE);
+        assertEquals(List.of(first), fetch("g", List.of(new TopicQuery("t", List.of(0)))));
+        assertEquals(2, fetch("g", null).size());
+        assertEquals(List.of(new PartitionResult(0, -1, "", ErrorCode.NONE)),
+                fetch("other", List.of(new TopicQuery("t", List.of(0)))));
+        assertEquals(List.of(), offsets.fetch(new OffsetFetchRequest("other", null)).topics());
+    }
+
+    @Test
+    void invalidPartitionsDoNotAffectTheOthers() {
+        assertEquals(List.of(ErrorCode.UNKNOWN_TOPIC_OR_PARTITION, ErrorCode.NONE, ErrorCode.OFFSET_METADATA_TOO_LARGE),
+                commit("g", -1, "", new PartitionCommit(2, 1, null), new PartitionCommit(0, 7, null),
+                        new PartitionCommit(1, 1, "x".repeat(5000))));
+        assertEquals(1, fetch("g", null).size());
+    }
+
+    @Test
+    void onlyMembersCommitWhileAGroupIsActive() {
+        JoinGroupResponse member = join("g", 6000, "c");
+        groups.sync(new SyncGroupRequest("g", 1, member.memberId(), Map.of()));
+        assertEquals(List.of(ErrorCode.UNKNOWN_MEMBER_ID), commit("g", -1, "", new PartitionCommit(0, 5, null)));
+        assertEquals(List.of(ErrorCode.ILLEGAL_GENERATION),
+                commit("g", 9, member.memberId(), new PartitionCommit(0, 5, null)));
+        assertEquals(List.of(), offsets.fetch(new OffsetFetchRequest("g", null)).topics());
+        assertEquals(List.of(ErrorCode.NONE), commit("g", 1, member.memberId(), new PartitionCommit(0, 5, null)));
+    }
+
+    private JoinGroupResponse join(String group, int sessionMillis, String clientId) {
+        return groups.join(new JoinGroupRequest(group, sessionMillis, 1000, "", "consumer",
+                List.of(new JoinGroupRequest.Protocol("range", new byte[0]))), clientId, false);
+    }
+
+    private List<ErrorCode> commit(String group, int generation, String member, PartitionCommit... partitions) {
+        return offsets.commit(new OffsetCommitRequest(group, generation, member,
+                        List.of(new TopicCommit("t", List.of(partitions)))))
+                .topics().get(0).partitions().stream().map(OffsetCommitResponse.PartitionResult::error).toList();
+    }
+
+    private List<PartitionResult> fetch(String group, List<TopicQuery> topics) {
+        return offsets.fetch(new OffsetFetchRequest(group, topics)).topics().get(0).partitions();
+    }
+}
