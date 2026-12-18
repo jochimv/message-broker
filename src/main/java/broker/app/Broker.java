@@ -1,5 +1,6 @@
 package broker.app;
 
+import broker.group.OffsetStore;
 import broker.handler.BrokerIdentity;
 import broker.net.BrokerServer;
 import broker.net.RequestRouter;
@@ -13,33 +14,35 @@ public final class Broker implements AutoCloseable {
 
     private final DirectoryLock lock;
     private final PartitionLogs logs;
+    private final OffsetStore offsets;
     private final BrokerServer server;
 
-    private Broker(DirectoryLock lock, PartitionLogs logs, BrokerServer server) {
+    private Broker(DirectoryLock lock, PartitionLogs logs, OffsetStore offsets, BrokerServer server) {
         this.lock = lock;
         this.logs = logs;
+        this.offsets = offsets;
         this.server = server;
     }
 
     public static Broker start(BrokerConfig config) throws IOException {
         DirectoryLock lock = DirectoryLock.acquire(config.dataDir());
         PartitionLogs logs = null;
+        OffsetStore offsets = null;
         try {
             TopicRegistry topics = TopicRegistry.open(config.dataDir());
             logs = PartitionLogs.open(config.dataDir(), topics, config.logSettings());
+            offsets = OffsetStore.open(config.dataDir());
             // Bound before the rest, because the advertised port may be the one chosen by the system.
             BrokerServer server =
                     BrokerServer.bind(config.listenHost(), config.listenPort(), config.maxRequestBytes());
             int advertisedPort = config.advertisedPort() == 0 ? server.port() : config.advertisedPort();
             BrokerIdentity identity = new BrokerIdentity(BROKER_ID, config.advertisedHost(), advertisedPort);
-            server.start(new RequestRouter(identity, topics, logs));
-            return new Broker(lock, logs, server);
+            server.start(new RequestRouter(identity, topics, logs, offsets));
+            return new Broker(lock, logs, offsets, server);
         } catch (IOException | RuntimeException e) {
-            if (logs != null) {
-                logs.close();
+            try (lock; PartitionLogs openLogs = logs; OffsetStore openOffsets = offsets) {
+                throw e; // after closing what is open; null is skipped
             }
-            lock.close();
-            throw e;
         }
     }
 
@@ -50,7 +53,7 @@ public final class Broker implements AutoCloseable {
     /** Stops serving first and releases the directory last. */
     @Override
     public void close() throws IOException {
-        try (lock; logs; server) {
+        try (lock; logs; offsets; server) {
             // closed in reverse order, even if closing one of them fails
         }
     }

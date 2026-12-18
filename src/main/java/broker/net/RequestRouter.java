@@ -1,10 +1,14 @@
 package broker.net;
 
+import broker.group.GroupCoordinator;
+import broker.group.OffsetStore;
 import broker.handler.ApiVersionsHandler;
 import broker.handler.AppendSignal;
 import broker.handler.BrokerIdentity;
 import broker.handler.CreateTopicsHandler;
 import broker.handler.FetchHandler;
+import broker.handler.GroupHandler;
+import broker.handler.GroupOffsetsHandler;
 import broker.handler.ListOffsetsHandler;
 import broker.handler.MetadataHandler;
 import broker.handler.ProduceHandler;
@@ -15,12 +19,19 @@ import broker.protocol.ByteReader;
 import broker.protocol.ByteWriter;
 import broker.protocol.CreateTopicsRequest;
 import broker.protocol.FetchRequest;
+import broker.protocol.FindCoordinatorRequest;
+import broker.protocol.HeartbeatRequest;
+import broker.protocol.JoinGroupRequest;
+import broker.protocol.LeaveGroupRequest;
 import broker.protocol.ListOffsetsRequest;
 import broker.protocol.MetadataRequest;
+import broker.protocol.OffsetCommitRequest;
+import broker.protocol.OffsetFetchRequest;
 import broker.protocol.ProduceRequest;
 import broker.protocol.ProduceResponse;
 import broker.protocol.ProtocolException;
 import broker.protocol.RequestHeader;
+import broker.protocol.SyncGroupRequest;
 import broker.topic.PartitionLogs;
 import broker.topic.TopicRegistry;
 
@@ -31,9 +42,14 @@ public final class RequestRouter {
     private final FetchHandler fetchHandler;
     private final ListOffsetsHandler listOffsetsHandler;
     private final MetadataHandler metadataHandler;
+    private final GroupHandler groupHandler;
+    private final GroupOffsetsHandler groupOffsetsHandler;
     private final CreateTopicsHandler createTopicsHandler;
 
-    public RequestRouter(BrokerIdentity identity, TopicRegistry topics, PartitionLogs logs) {
+    public RequestRouter(BrokerIdentity identity, TopicRegistry topics, PartitionLogs logs, OffsetStore offsets) {
+        GroupCoordinator groups = new GroupCoordinator();
+        this.groupHandler = new GroupHandler(identity, groups);
+        this.groupOffsetsHandler = new GroupOffsetsHandler(topics, groups, offsets);
         AppendSignal signal = new AppendSignal();
         this.produceHandler = new ProduceHandler(logs, signal);
         this.fetchHandler = new FetchHandler(logs, signal);
@@ -67,7 +83,7 @@ public final class RequestRouter {
             return out.toByteArray();
         }
 
-        RequestHeader.readClientId(in, api.isFlexible(version));
+        String clientId = RequestHeader.readClientId(in, api.isFlexible(version));
         switch (api) {
             case PRODUCE -> {
                 ProduceRequest request = ProduceRequest.read(in);
@@ -92,6 +108,42 @@ public final class RequestRouter {
                 MetadataRequest request = MetadataRequest.read(in, version);
                 in.expectEnd();
                 metadataHandler.handle(request).write(out, version);
+            }
+            case OFFSET_COMMIT -> {
+                OffsetCommitRequest request = OffsetCommitRequest.read(in, version);
+                in.expectEnd();
+                groupOffsetsHandler.commit(request).write(out, version);
+            }
+            case OFFSET_FETCH -> {
+                OffsetFetchRequest request = OffsetFetchRequest.read(in, version);
+                in.expectEnd();
+                groupOffsetsHandler.fetch(request).write(out, version);
+            }
+            case FIND_COORDINATOR -> {
+                FindCoordinatorRequest request = FindCoordinatorRequest.read(in, version);
+                in.expectEnd();
+                groupHandler.findCoordinator(request).write(out, version);
+            }
+            case JOIN_GROUP -> {
+                JoinGroupRequest request = JoinGroupRequest.read(in, version);
+                in.expectEnd();
+                // From version 4 on, clients know that a new member has to join twice.
+                groupHandler.join(request, clientId, version >= 4).write(out, version);
+            }
+            case HEARTBEAT -> {
+                HeartbeatRequest request = HeartbeatRequest.read(in);
+                in.expectEnd();
+                groupHandler.heartbeat(request).write(out, version);
+            }
+            case LEAVE_GROUP -> {
+                LeaveGroupRequest request = LeaveGroupRequest.read(in);
+                in.expectEnd();
+                groupHandler.leave(request).write(out, version);
+            }
+            case SYNC_GROUP -> {
+                SyncGroupRequest request = SyncGroupRequest.read(in);
+                in.expectEnd();
+                groupHandler.sync(request).write(out, version);
             }
             case CREATE_TOPICS -> {
                 CreateTopicsRequest request = CreateTopicsRequest.read(in);

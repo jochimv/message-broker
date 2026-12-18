@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import broker.group.OffsetStore;
 import broker.handler.BrokerIdentity;
 import broker.log.LogSettings;
 import broker.protocol.ProtocolException;
@@ -29,9 +30,15 @@ class RequestRouterTest {
     private static final String V3_REQUEST = "0012 0003 00000007 0002 6d65 00 04 6c6962 04 312e30 00";
 
     // the supported list: entry count, then key, minimum and maximum version of each entry
-    private static final String APIS = "00000006 0000 0003 0008 0001 0004 000b 0002 0001 0005 0003 0001 0008 0012 0000 0003 0013 0002 0004";
+    private static final String APIS = "0000000d 0000 0003 0008 0001 0004 000b 0002 0001 0005 0003 0001 0008 "
+            + "0008 0002 0006 0009 0001 0005 000a 0000 0002 000b 0000 0004 "
+            + "000c 0000 0002 000d 0000 0002 000e 0000 0002 "
+            + "0012 0000 0003 0013 0002 0004";
     // the same in the compact encoding: entry count + 1, and empty tags after every entry
-    private static final String COMPACT_APIS = "07 0000 0003 0008 00 0001 0004 000b 00 0002 0001 0005 00 0003 0001 0008 00 0012 0000 0003 00 0013 0002 0004 00";
+    private static final String COMPACT_APIS = "0e 0000 0003 0008 00 0001 0004 000b 00 0002 0001 0005 00 0003 0001 0008 00 "
+            + "0008 0002 0006 00 0009 0001 0005 00 000a 0000 0002 00 000b 0000 0004 00 "
+            + "000c 0000 0002 00 000d 0000 0002 00 000e 0000 0002 00 "
+            + "0012 0000 0003 00 0013 0002 0004 00";
 
     @TempDir
     Path dir;
@@ -41,7 +48,7 @@ class RequestRouterTest {
     @BeforeEach
     void createRouter() throws IOException {
         TopicRegistry topics = TopicRegistry.open(dir);
-        router = new RequestRouter(new BrokerIdentity(0, "host", 9092), topics, PartitionLogs.open(dir, topics, LogSettings.flushAlways(1_000_000)));
+        router = new RequestRouter(new BrokerIdentity(0, "host", 9092), topics, PartitionLogs.open(dir, topics, LogSettings.flushAlways(1_000_000)), OffsetStore.open(dir));
     }
 
     @Test
