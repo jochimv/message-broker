@@ -13,7 +13,9 @@ import java.io.IOException;
 import java.net.Socket;
 import java.net.SocketException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Random;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -120,6 +122,20 @@ class BrokerServerTest {
         try (Socket socket = connect()) {
             socket.getOutputStream().write(request(3));
             assertAnswered(socket, 3);
+        }
+    }
+
+    @Test
+    void manyClientsCanConnectBeforeTheServerAcceptsThem() throws IOException {
+        List<Socket> clients = new ArrayList<>();
+        try (BrokerServer notStarted = BrokerServer.bind("127.0.0.1", 0, MAX_REQUEST_BYTES)) {
+            for (int i = 0; i < 150; i++) {
+                clients.add(new Socket("127.0.0.1", notStarted.port()));
+            }
+        } finally {
+            for (Socket client : clients) {
+                client.close();
+            }
         }
     }
 

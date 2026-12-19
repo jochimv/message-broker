@@ -17,6 +17,8 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class BrokerServer implements AutoCloseable {
     private static final Logger LOG = System.getLogger(BrokerServer.class.getName());
     private static final long ACCEPT_RETRY_MILLIS = 100;
+    /** Connections that may wait to be accepted. Java's default of 50 is too small when many clients start at once. */
+    private static final int WAITING_CONNECTIONS = 1000;
 
     private final ServerSocket listener;
     private final int maxRequestBytes;
@@ -35,7 +37,7 @@ public final class BrokerServer implements AutoCloseable {
         }
         ServerSocket listener = new ServerSocket();
         try {
-            listener.bind(address);
+            listener.bind(address, WAITING_CONNECTIONS);
         } catch (IOException e) {
             listener.close();
             throw new IOException("Cannot listen on " + host + ":" + port + ": " + e.getMessage(), e);
