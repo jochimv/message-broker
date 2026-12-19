@@ -33,7 +33,10 @@ class ListOffsetsHandlerTest {
             assertEquals(new PartitionResult(0, ErrorCode.NONE, -1, 5, 0), find(handler, "t", 0, -1));
             assertEquals(new PartitionResult(0, ErrorCode.NONE, -1, 0, 0), find(handler, "t", 0, -2));
 
-            assertEquals(ErrorCode.UNSUPPORTED_FOR_MESSAGE_FORMAT, find(handler, "t", 0, 1234).error());
+            logs.find("t", 0).append(TestBatches.batch(2, new byte[0], 1000));
+            assertEquals(new PartitionResult(0, ErrorCode.NONE, 1000, 5, 0), find(handler, "t", 0, 1000));
+            assertEquals(new PartitionResult(0, ErrorCode.NONE, -1, -1, -1), find(handler, "t", 0, 1001));
+            assertEquals(ErrorCode.INVALID_REQUEST, find(handler, "t", 0, -3).error());
             assertEquals(ErrorCode.UNKNOWN_TOPIC_OR_PARTITION, find(handler, "t", 1, -1).error());
             assertEquals(ErrorCode.UNKNOWN_TOPIC_OR_PARTITION, find(handler, "missing", 0, -1).error());
         }

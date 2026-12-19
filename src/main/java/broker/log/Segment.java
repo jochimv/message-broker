@@ -25,6 +25,8 @@ final class Segment implements AutoCloseable {
     private final FileChannel channel;
     private final OffsetIndex index = new OffsetIndex();
     private volatile long size;
+    /** The latest time in any batch. Set before the size. */
+    private volatile long latestTime = Long.MIN_VALUE;
 
     private Segment(long baseOffset, Path file, FileChannel channel) {
         this.baseOffset = baseOffset;
@@ -94,7 +96,8 @@ final class Segment implements AutoCloseable {
                     break;
                 }
                 visitor.accept(batch);
-                index.add(nextOffset, position + at);
+                index.add(nextOffset, position + at, latestTime);
+                latestTime = Math.max(latestTime, batch.maxTimestamp());
                 nextOffset = batch.nextOffset();
                 at += (int) batch.totalBytes();
             }
@@ -134,8 +137,13 @@ final class Segment implements AutoCloseable {
         return file;
     }
 
-    /** Adds batches that start at the offset. After a failure nothing of them is visible. */
-    void append(ByteBuffer data, long firstOffset, boolean flush) throws IOException {
+    /**
+     * Adds batches. After a failure nothing of them is visible.
+     *
+     * @param firstOffset the offset of the first message in them
+     * @param newestTime the latest time in them
+     */
+    void append(ByteBuffer data, long firstOffset, long newestTime, boolean flush) throws IOException {
         long start = size;
         long position = start;
         try {
@@ -153,8 +161,30 @@ final class Segment implements AutoCloseable {
             }
             throw e;
         }
+        long latestTimeBefore = latestTime;
+        latestTime = Math.max(latestTimeBefore, newestTime);
         size = position;
-        index.add(firstOffset, start);
+        index.add(firstOffset, start, latestTimeBefore);
+    }
+
+    /** Finds the first batch before the end offset with a message from this time or later, or returns null. */
+    RecordBatch findByTime(long time, long endOffset) throws IOException {
+        long available = size;
+        if (latestTime < time) {
+            return null;
+        }
+        long position = index.positionForTime(time);
+        while (position < available) {
+            RecordBatch batch = readHeader(position);
+            if (batch.baseOffset() >= endOffset) {
+                return null;
+            }
+            if (batch.maxTimestamp() >= time) {
+                return batch;
+            }
+            position += batch.totalBytes();
+        }
+        return null;
     }
 
     void flush() throws IOException {

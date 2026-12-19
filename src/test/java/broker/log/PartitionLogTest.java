@@ -226,6 +226,36 @@ class PartitionLogTest {
     }
 
     @Test
+    void findsTheFirstBatchFromATimeOn() throws Exception {
+        long seed = System.nanoTime();
+        Random random = new Random(seed);
+        int appends = 300;
+        long[] times = new long[appends];
+        LogSettings settings = LogSettings.flushAlways(50_000);
+        try (PartitionLog log = PartitionLog.open(dir, settings)) {
+            for (int i = 0; i < appends; i++) {
+                times[i] = 10L * i + random.nextInt(200); // clocks differ, so times also go back
+                log.append(TestBatches.batch(1, new byte[random.nextInt(3000)], times[i]));
+            }
+            assertFindsTimes(log, times, seed);
+        }
+        try (PartitionLog log = PartitionLog.open(dir, settings)) {
+            assertFindsTimes(log, times, seed);
+        }
+    }
+
+    private static void assertFindsTimes(PartitionLog log, long[] times, long seed) throws IOException {
+        for (long time = 0; time < 3300; time++) {
+            int expected = 0;
+            while (expected < times.length && times[expected] < time) {
+                expected++;
+            }
+            assertEquals(expected == times.length ? null : new PartitionLog.OffsetAndTime(expected, times[expected]),
+                    log.findByTime(time), "time " + time + ", seed " + seed);
+        }
+    }
+
+    @Test
     void startsANewSegmentWhenTheCurrentOneIsFull() throws Exception {
         try (PartitionLog log = PartitionLog.open(dir, LogSettings.flushAlways(250))) {
             for (int i = 0; i < 5; i++) {

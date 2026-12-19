@@ -21,6 +21,10 @@ public final class PartitionLog implements AutoCloseable {
 
     private static final int MAX_PRODUCERS = 10_000;
 
+    /** An offset and the time of the message there. */
+    public record OffsetAndTime(long offset, long time) {
+    }
+
     private final Path directory;
     private final LogSettings settings;
     private final FileOpener opener;
@@ -125,14 +129,16 @@ public final class PartitionLog implements AutoCloseable {
             }
             long baseOffset = endOffset;
             long nextOffset = baseOffset;
+            long latestTime = Long.MIN_VALUE;
             for (int at = 0; at < batches.length; ) {
                 RecordBatch.assign(data, at, nextOffset, LEADER_EPOCH);
                 RecordBatch batch = RecordBatch.readHeader(data, at);
                 nextOffset = batch.nextOffset();
+                latestTime = Math.max(latestTime, batch.maxTimestamp());
                 at += (int) batch.totalBytes();
             }
             try {
-                segmentFor(batches.length).append(data, baseOffset, settings.flushesEveryAppend());
+                segmentFor(batches.length).append(data, baseOffset, latestTime, settings.flushesEveryAppend());
                 unflushed = !settings.flushesEveryAppend();
             } catch (IOException e) {
                 // It is unknown what reached the disk, and flushing again could wrongly report success.
@@ -183,6 +189,21 @@ public final class PartitionLog implements AutoCloseable {
         Segment next = Segment.create(directory, endOffset, opener);
         segments.put(next.baseOffset(), next);
         return next;
+    }
+
+    /**
+     * Finds where to start reading to get every message from this time on. It is the start of the first batch that
+     * has such a message, so some earlier messages can come first. Returns null if there is none.
+     */
+    public OffsetAndTime findByTime(long time) throws IOException {
+        long end = endOffset;
+        for (Segment segment : segments.values()) {
+            RecordBatch batch = segment.findByTime(time, end);
+            if (batch != null) {
+                return new OffsetAndTime(batch.baseOffset(), batch.firstTimestamp());
+            }
+        }
+        return null;
     }
 
     /**

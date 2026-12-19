@@ -15,7 +15,7 @@ class OffsetIndexTest {
     void findsTheClosestEntryBeforeAnOffset() {
         OffsetIndex index = new OffsetIndex();
         for (int i = 0; i < 1000; i++) {
-            index.add(100 + 10 * i, 4096L * i);
+            index.add(100 + 10 * i, 4096L * i, 0);
         }
         assertEquals(0, index.floorPosition(100));
         assertEquals(0, index.floorPosition(109));
@@ -27,10 +27,10 @@ class OffsetIndexTest {
     @Test
     void batchesCloseToTheLastEntryAreLeftOut() {
         OffsetIndex index = new OffsetIndex();
-        index.add(1, 4095);
-        index.add(2, 4096);
-        index.add(3, 8191);
-        index.add(4, 8192);
+        index.add(1, 4095, 0);
+        index.add(2, 4096, 0);
+        index.add(3, 8191, 0);
+        index.add(4, 8192, 0);
         assertEquals(0, index.floorPosition(1));
         assertEquals(4096, index.floorPosition(3));
         assertEquals(8192, index.floorPosition(4));

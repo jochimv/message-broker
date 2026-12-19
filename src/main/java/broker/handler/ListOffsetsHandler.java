@@ -12,7 +12,7 @@ import java.io.IOException;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
 
-/** Tells clients where a partition starts and ends. */
+/** Tells clients where a partition starts and ends, and where to find the messages from some time on. */
 public final class ListOffsetsHandler {
     private static final Logger LOG = System.getLogger(ListOffsetsHandler.class.getName());
     private static final int UNKNOWN = -1;
@@ -43,7 +43,14 @@ public final class ListOffsetsHandler {
             if (query.timestamp() == ListOffsetsRequest.EARLIEST) {
                 return found(query, log.startOffset());
             }
-            return failed(query, ErrorCode.UNSUPPORTED_FOR_MESSAGE_FORMAT); // searching by time is not supported
+            if (query.timestamp() < 0) { // other special values belong to newer versions
+                return failed(query, ErrorCode.INVALID_REQUEST);
+            }
+            PartitionLog.OffsetAndTime found = log.findByTime(query.timestamp());
+            return found == null
+                    ? new PartitionResult(query.index(), ErrorCode.NONE, UNKNOWN, UNKNOWN, UNKNOWN)
+                    : new PartitionResult(query.index(), ErrorCode.NONE, found.time(), found.offset(),
+                            PartitionLog.LEADER_EPOCH);
         } catch (IOException e) {
             LOG.log(Level.ERROR, "Cannot read " + topic + "-" + query.index(), e);
             return failed(query, ErrorCode.STORAGE_ERROR);

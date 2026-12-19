@@ -88,7 +88,9 @@ the file.
 - There are no transactions. A producer that retries after a lost connection can store a message twice, unless it
   numbers its messages (`enable.idempotence`).
 - Topics cannot be deleted or changed, and messages are never removed, so the disk fills up eventually.
-- Topic settings are refused. Offsets cannot be looked up by time.
+- Topic settings are refused.
+- Looking up an offset by time finds the right batch, not the exact message in it, so a reader can get a few older
+  messages first.
 - There is no encryption and no authentication. Do not make the broker reachable from the internet.
 - Idle connections are never closed, and their number is not limited.
 - Starting reads and checks every stored message, so it takes longer the more data there is.
@@ -109,6 +111,7 @@ python src/test/python/topics.py               # creates topics, also across a r
 python src/test/python/messages.py             # 100,000 messages with each compression type
 python src/test/python/concurrent_clients.py   # several producers and readers at the same time
 python src/test/python/groups.py               # consumer groups
+python src/test/python/times.py                # finds messages by time
 python src/test/python/crash.py 200            # kills the broker 200 times and checks the data
 ```
 

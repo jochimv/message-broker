@@ -9,8 +9,8 @@ import java.util.zip.CRC32C;
  * @param totalBytes the size of the whole batch; a long, because a damaged length can be any number
  */
 record RecordBatch(long baseOffset, long totalBytes, int leaderEpoch, byte magic, int crc, short attributes,
-        int lastOffsetDelta, long maxTimestamp, long producerId, short producerEpoch, int baseSequence,
-        int recordCount) {
+        int lastOffsetDelta, long firstTimestamp, long maxTimestamp, long producerId, short producerEpoch,
+        int baseSequence, int recordCount) {
     static final int HEADER_BYTES = 61;
     static final byte MAGIC = 2;
 
@@ -20,6 +20,7 @@ record RecordBatch(long baseOffset, long totalBytes, int leaderEpoch, byte magic
     private static final int CRC_AT = 17;
     private static final int ATTRIBUTES_AT = 21;
     private static final int LAST_OFFSET_DELTA_AT = 23;
+    private static final int FIRST_TIMESTAMP_AT = 27;
     private static final int MAX_TIMESTAMP_AT = 35;
     private static final int PRODUCER_ID_AT = 43;
     private static final int PRODUCER_EPOCH_AT = 51;
@@ -43,6 +44,7 @@ record RecordBatch(long baseOffset, long totalBytes, int leaderEpoch, byte magic
                 buffer.getInt(at + CRC_AT),
                 buffer.getShort(at + ATTRIBUTES_AT),
                 buffer.getInt(at + LAST_OFFSET_DELTA_AT),
+                buffer.getLong(at + FIRST_TIMESTAMP_AT),
                 buffer.getLong(at + MAX_TIMESTAMP_AT),
                 buffer.getLong(at + PRODUCER_ID_AT),
                 buffer.getShort(at + PRODUCER_EPOCH_AT),
