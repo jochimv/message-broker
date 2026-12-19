@@ -79,13 +79,14 @@ the file.
 | SyncGroup | 0 to 2 |
 | ApiVersions | 0 to 3 |
 | CreateTopics | 2 to 4 |
+| InitProducerId | 0 to 1 |
 
 ## Limitations
 
 - There is one server and no replication. If its disk is lost, the messages are lost.
 - Consumer groups have no fixed members (`group.instance.id`), and there are no tools to list or reset groups.
-- There are no transactions and no idempotent producers. A producer that retries after a lost connection can store
-  a message twice.
+- There are no transactions. A producer that retries after a lost connection can store a message twice, unless it
+  numbers its messages (`enable.idempotence`).
 - Topics cannot be deleted or changed, and messages are never removed, so the disk fills up eventually.
 - Topic settings are refused. Offsets cannot be looked up by time.
 - There is no encryption and no authentication. Do not make the broker reachable from the internet.
