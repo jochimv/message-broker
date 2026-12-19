@@ -7,6 +7,7 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.function.Consumer;
 
 /**
  * One file of a partition log. Only the newest segment grows. Its size counts only batches that are completely
@@ -72,10 +73,11 @@ final class Segment implements AutoCloseable {
      *
      * @param cutDamagedEnd what to do at the first incomplete or damaged batch: cut the file there, which is
      *     right for the last segment, because a crash can leave a half-written batch; or refuse the file
+     * @param visitor gets every intact batch
      * @return the offset after the last message
      * @throws IOException if the file cannot be read, or is damaged and may not be cut
      */
-    long scan(boolean cutDamagedEnd) throws IOException {
+    long scan(boolean cutDamagedEnd, Consumer<RecordBatch> visitor) throws IOException {
         long fileSize = channel.size();
         long position = 0;
         long nextOffset = baseOffset;
@@ -91,6 +93,7 @@ final class Segment implements AutoCloseable {
                 if (!batch.isIntact(chunk, at, nextOffset, PartitionLog.LEADER_EPOCH)) {
                     break;
                 }
+                visitor.accept(batch);
                 index.add(nextOffset, position + at);
                 nextOffset = batch.nextOffset();
                 at += (int) batch.totalBytes();

@@ -19,12 +19,15 @@ public final class PartitionLog implements AutoCloseable {
     /** Leadership never changes on a single server. */
     public static final int LEADER_EPOCH = 0;
 
+    private static final int MAX_PRODUCERS = 10_000;
+
     private final Path directory;
     private final LogSettings settings;
     private final FileOpener opener;
     /** By first offset. The last one is the only one that grows. */
     private final ConcurrentSkipListMap<Long, Segment> segments = new ConcurrentSkipListMap<>();
     private final ReentrantLock appendLock = new ReentrantLock();
+    private final ProducerSequences producers = new ProducerSequences(MAX_PRODUCERS); // guarded by appendLock
     /** Set after the segment size, so every offset before it can be read. */
     private volatile long endOffset;
     private boolean failed; // guarded by appendLock
@@ -76,7 +79,7 @@ public final class PartitionLog implements AutoCloseable {
                 throw new IOException("Messages are missing: " + file + " should start at offset " + expectedOffset);
             }
             boolean isLast = file.equals(files.get(files.size() - 1));
-            expectedOffset = segment.scan(isLast);
+            expectedOffset = segment.scan(isLast, producers::add);
         }
         endOffset = expectedOffset;
     }
@@ -95,20 +98,31 @@ public final class PartitionLog implements AutoCloseable {
      * this returns.
      *
      * @param batches the data from the producer; the offsets in it are overwritten
+     * <p>If a producer numbers its messages and sends a batch again, it is not stored twice.
+     *
      * @return the offset of the first message
      */
-    public long append(byte[] batches) throws InvalidBatchException, IOException {
+    public long append(byte[] batches) throws InvalidBatchException, InvalidSequenceException, IOException {
         ByteBuffer data = ByteBuffer.wrap(batches);
         if (batches.length == 0) {
             throw new InvalidBatchException("There are no batches");
         }
-        for (int at = 0; at < batches.length; ) {
-            at += (int) RecordBatch.readFromProducer(data, at).totalBytes();
+        RecordBatch first = RecordBatch.readFromProducer(data, 0);
+        for (int at = (int) first.totalBytes(); at < batches.length; ) {
+            RecordBatch batch = RecordBatch.readFromProducer(data, at);
+            if (first.isNumbered() || batch.isNumbered()) {
+                throw new InvalidBatchException("Numbered batches must be sent one at a time");
+            }
+            at += (int) batch.totalBytes();
         }
 
         appendLock.lock();
         try {
             requireUsable();
+            long duplicateOffset = producers.findDuplicate(first);
+            if (duplicateOffset >= 0) {
+                return duplicateOffset;
+            }
             long baseOffset = endOffset;
             long nextOffset = baseOffset;
             for (int at = 0; at < batches.length; ) {
@@ -125,6 +139,7 @@ public final class PartitionLog implements AutoCloseable {
                 failed = true;
                 throw e;
             }
+            producers.add(RecordBatch.readHeader(data, 0));
             endOffset = nextOffset;
             return baseOffset;
         } finally {

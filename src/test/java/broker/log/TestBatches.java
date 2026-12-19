@@ -30,6 +30,12 @@ public final class TestBatches {
         return withCrc(buffer.array());
     }
 
+    public static byte[] numbered(int recordCount, long producerId, int epoch, int firstSequence) {
+        byte[] batch = batch(recordCount, new byte[] {1, 2, 3});
+        ByteBuffer.wrap(batch).putLong(43, producerId).putShort(51, (short) epoch).putInt(53, firstSequence);
+        return withCrc(batch);
+    }
+
     /** Recalculates the checksum after a test changed some field. */
     public static byte[] withCrc(byte[] batch) {
         CRC32C crc = new CRC32C();

@@ -1,6 +1,7 @@
 package broker.handler;
 
 import broker.log.InvalidBatchException;
+import broker.log.InvalidSequenceException;
 import broker.log.PartitionLog;
 import broker.protocol.ErrorCode;
 import broker.protocol.ProduceRequest;
@@ -58,6 +59,12 @@ public final class ProduceHandler {
             return new PartitionResult(partition.index(), ErrorCode.NONE, baseOffset, log.startOffset(), null);
         } catch (InvalidBatchException e) {
             return failed(partition, ErrorCode.CORRUPT_MESSAGE, e.getMessage());
+        } catch (InvalidSequenceException e) {
+            return failed(partition, switch (e.reason()) {
+                case GAP -> ErrorCode.OUT_OF_ORDER_SEQUENCE_NUMBER;
+                case OLD_DUPLICATE -> ErrorCode.DUPLICATE_SEQUENCE_NUMBER;
+                case OLD_EPOCH -> ErrorCode.INVALID_PRODUCER_EPOCH;
+            }, e.getMessage());
         } catch (IOException e) {
             LOG.log(Level.ERROR, "Cannot store messages in " + topic + "-" + partition.index(), e);
             return failed(partition, ErrorCode.STORAGE_ERROR, "The messages could not be stored");

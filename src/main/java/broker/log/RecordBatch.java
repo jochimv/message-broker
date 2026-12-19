@@ -9,7 +9,8 @@ import java.util.zip.CRC32C;
  * @param totalBytes the size of the whole batch; a long, because a damaged length can be any number
  */
 record RecordBatch(long baseOffset, long totalBytes, int leaderEpoch, byte magic, int crc, short attributes,
-        int lastOffsetDelta, long maxTimestamp, int recordCount) {
+        int lastOffsetDelta, long maxTimestamp, long producerId, short producerEpoch, int baseSequence,
+        int recordCount) {
     static final int HEADER_BYTES = 61;
     static final byte MAGIC = 2;
 
@@ -20,6 +21,9 @@ record RecordBatch(long baseOffset, long totalBytes, int leaderEpoch, byte magic
     private static final int ATTRIBUTES_AT = 21;
     private static final int LAST_OFFSET_DELTA_AT = 23;
     private static final int MAX_TIMESTAMP_AT = 35;
+    private static final int PRODUCER_ID_AT = 43;
+    private static final int PRODUCER_EPOCH_AT = 51;
+    private static final int BASE_SEQUENCE_AT = 53;
     private static final int RECORD_COUNT_AT = 57;
 
     /** The batch length does not count the base offset and the length field itself. */
@@ -40,7 +44,20 @@ record RecordBatch(long baseOffset, long totalBytes, int leaderEpoch, byte magic
                 buffer.getShort(at + ATTRIBUTES_AT),
                 buffer.getInt(at + LAST_OFFSET_DELTA_AT),
                 buffer.getLong(at + MAX_TIMESTAMP_AT),
+                buffer.getLong(at + PRODUCER_ID_AT),
+                buffer.getShort(at + PRODUCER_EPOCH_AT),
+                buffer.getInt(at + BASE_SEQUENCE_AT),
                 buffer.getInt(at + RECORD_COUNT_AT));
+    }
+
+    /** Whether the producer numbers its messages, so that repeated ones are recognised. */
+    boolean isNumbered() {
+        return producerId >= 0;
+    }
+
+    /** The number of the last message. Numbers start again at 0 after the largest int. */
+    int lastSequence() {
+        return (baseSequence + lastOffsetDelta) & Integer.MAX_VALUE;
     }
 
     long nextOffset() {
@@ -79,6 +96,9 @@ record RecordBatch(long baseOffset, long totalBytes, int leaderEpoch, byte magic
         // A new batch has no gaps. Otherwise the offsets given out would not match the records.
         if (batch.recordCount < 1 || batch.lastOffsetDelta != batch.recordCount - 1) {
             throw new InvalidBatchException("The record count does not match the last offset");
+        }
+        if (batch.isNumbered() && (batch.producerEpoch < 0 || batch.baseSequence < 0)) {
+            throw new InvalidBatchException("The producer epoch or sequence number is missing");
         }
         return batch;
     }
