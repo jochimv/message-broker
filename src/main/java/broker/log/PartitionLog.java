@@ -207,7 +207,7 @@ public final class PartitionLog implements AutoCloseable {
             // Looked up first: once a next segment exists, this one is complete and its size is final. The other
             // way around, messages added to this one in between would be skipped.
             var next = segments.higherEntry(segment.baseOffset());
-            boolean reachedEnd = readBatches(segment, position, maxBytes, atLeastOne, result);
+            boolean reachedEnd = readBatches(segment, position, end, maxBytes, atLeastOne, result);
             if (!reachedEnd || next == null) {
                 return result.toByteArray();
             }
@@ -216,9 +216,14 @@ public final class PartitionLog implements AutoCloseable {
         }
     }
 
-    /** Adds batches to the result while they fit. Returns whether everything up to the end of the segment did. */
-    private static boolean readBatches(Segment segment, long position, int maxBytes, boolean atLeastOne,
-            ByteArrayOutputStream result) throws IOException {
+    /**
+     * Adds batches to the result while they fit. Returns whether everything up to the end of the segment did.
+     *
+     * @param endOffset where to stop. An append makes the segment larger before it moves the end of the log. A
+     *     client that got such a batch too early could ask for the next offset and be told that it is invalid.
+     */
+    private static boolean readBatches(Segment segment, long position, long endOffset, int maxBytes,
+            boolean atLeastOne, ByteArrayOutputStream result) throws IOException {
         long available = segment.size() - position;
         if (available == 0) {
             return true;
@@ -234,8 +239,9 @@ public final class PartitionLog implements AutoCloseable {
         segment.readFully(data, position);
         int complete = 0;
         while (wanted - complete >= RecordBatch.HEADER_BYTES) {
-            long batchBytes = RecordBatch.readHeader(data, complete).totalBytes();
-            if (batchBytes > wanted - complete) {
+            RecordBatch batch = RecordBatch.readHeader(data, complete);
+            long batchBytes = batch.totalBytes();
+            if (batchBytes > wanted - complete || batch.baseOffset() >= endOffset) {
                 break;
             }
             complete += (int) batchBytes;
