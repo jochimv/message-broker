@@ -1,5 +1,6 @@
 package broker.topic;
 
+import broker.log.Disk;
 import broker.log.LogSettings;
 import broker.log.PartitionLog;
 import java.io.IOException;
@@ -93,13 +94,43 @@ public final class PartitionLogs implements AutoCloseable {
      * @throws IOException if the log exists but cannot be used
      */
     public PartitionLog find(String topicName, int partition) throws IOException {
-        Topic topic = topics.find(topicName);
-        if (topic == null || partition < 0 || partition >= topic.partitionCount()) {
+        Key key = new Key(topicName, partition);
+        if (!exists(key)) {
             return null;
         }
-        Key key = new Key(topicName, partition);
         PartitionLog log = open.get(key);
         return log != null ? log : openLog(key);
+    }
+
+    private boolean exists(Key key) {
+        Topic topic = topics.find(key.topic);
+        return topic != null && key.partition >= 0 && key.partition < topic.partitionCount();
+    }
+
+    /**
+     * Closes and deletes all logs of a topic that is already hidden, see {@link TopicRegistry#startDeletion}.
+     * After a failure this can be repeated.
+     */
+    public void delete(Topic topic) throws IOException {
+        openLock.lock();
+        try {
+            for (int partition = 0; partition < topic.partitionCount(); partition++) {
+                Key key = new Key(topic.name(), partition);
+                PartitionLog log = open.remove(key);
+                refused.remove(key);
+                if (log != null) {
+                    try {
+                        log.close();
+                    } catch (IOException e) {
+                        LOG.log(Level.WARNING, "Cannot close a deleted log properly", e); // its data is not needed
+                    }
+                }
+                PartitionLog.delete(directory(key));
+            }
+            Disk.flushDirectory(dataDir);
+        } finally {
+            openLock.unlock();
+        }
     }
 
     private PartitionLog openLog(Key key) throws IOException {
@@ -107,6 +138,9 @@ public final class PartitionLogs implements AutoCloseable {
         try {
             if (closed) {
                 throw new IOException("The broker is shutting down");
+            }
+            if (!exists(key)) {
+                return null; // deleted since the caller looked; opening it would create it again
             }
             PartitionLog log = open.get(key);
             if (log != null) {

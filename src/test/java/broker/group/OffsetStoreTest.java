@@ -41,6 +41,24 @@ class OffsetStoreTest {
     }
 
     @Test
+    void offsetsOfADeletedTopicAreForgotten() throws IOException {
+        TopicPartition other = new TopicPartition("a-1", 0);
+        try (OffsetStore store = OffsetStore.open(dir)) {
+            store.commit("g", Map.of(A0, new CommittedOffset(5, null), A1, new CommittedOffset(6, null),
+                    other, new CommittedOffset(7, null)));
+            store.commit("only-a", Map.of(A0, new CommittedOffset(8, null)));
+            store.deleteTopic("a");
+            store.deleteTopic("a");
+            store.commit("h", Map.of(other, new CommittedOffset(9, null)));
+        }
+        try (OffsetStore store = OffsetStore.open(dir)) {
+            assertEquals(Map.of(other, new CommittedOffset(7, null)), store.findAll("g"));
+            assertEquals(Map.of(), store.findAll("only-a"));
+            assertEquals(9, store.find("h", other).offset());
+        }
+    }
+
+    @Test
     void journalCutAtAnyPositionKeepsEarlierCommits() throws IOException {
         Path file = dir.resolve("offsets.journal");
         long firstBytes;

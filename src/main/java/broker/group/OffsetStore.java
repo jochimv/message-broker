@@ -83,9 +83,7 @@ public final class OffsetStore implements AutoCloseable {
         byte[] entry = encode(group, offsets);
         lock.lock();
         try {
-            if (failed) {
-                throw new IOException("An earlier write to " + file + " failed. Restart the broker to use it again");
-            }
+            requireUsable();
             try {
                 write(journal, ByteBuffer.wrap(entry), journalBytes);
                 journal.force(false);
@@ -100,6 +98,36 @@ public final class OffsetStore implements AutoCloseable {
             }
         } finally {
             lock.unlock();
+        }
+    }
+
+    /** Forgets the offsets of all groups for this topic, and returns after that is on disk. */
+    public void deleteTopic(String topic) throws IOException {
+        lock.lock();
+        try {
+            requireUsable();
+            boolean changed = false;
+            for (Map<TopicPartition, CommittedOffset> offsets : groups.values()) {
+                changed |= offsets.keySet().removeIf(partition -> partition.topic().equals(topic));
+            }
+            if (!changed) {
+                return;
+            }
+            groups.values().removeIf(Map::isEmpty);
+            try {
+                compact();
+            } catch (IOException e) {
+                failed = true;
+                throw e;
+            }
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private void requireUsable() throws IOException {
+        if (failed) {
+            throw new IOException("An earlier write to " + file + " failed. Restart the broker to use it again");
         }
     }
 

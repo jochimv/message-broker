@@ -3,6 +3,7 @@ package broker.log;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.channels.ClosedChannelException;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -36,6 +37,7 @@ public final class PartitionLog implements AutoCloseable {
     private volatile long endOffset;
     private boolean failed; // guarded by appendLock
     private boolean unflushed; // guarded by appendLock
+    private boolean closed; // guarded by appendLock
 
     private PartitionLog(Path directory, LogSettings settings, FileOpener opener) {
         this.opener = opener;
@@ -175,6 +177,9 @@ public final class PartitionLog implements AutoCloseable {
     }
 
     private void requireUsable() throws IOException {
+        if (closed) {
+            throw new ClosedChannelException();
+        }
         if (failed) {
             throw new IOException("An earlier write to " + directory + " failed. Restart the broker to use it again");
         }
@@ -271,16 +276,33 @@ public final class PartitionLog implements AutoCloseable {
         return complete == available;
     }
 
+    /** After this, {@link #append} and {@link #read} fail with a {@link ClosedChannelException}. */
     @Override
     public void close() throws IOException {
         appendLock.lock();
         try {
-            if (!failed) {
+            if (!failed && !closed) {
                 flushIfNeeded();
             }
         } finally {
+            closed = true;
             closeSegments();
         }
+    }
+
+    /** Deletes the files of a closed log and its directory. It does not matter if some are already gone. */
+    public static void delete(Path directory) throws IOException {
+        if (Files.notExists(directory)) {
+            return;
+        }
+        List<Path> files;
+        try (Stream<Path> entries = Files.list(directory)) {
+            files = entries.filter(Segment::isSegmentFile).toList();
+        }
+        for (Path file : files) {
+            Files.deleteIfExists(file);
+        }
+        Files.delete(directory); // fails if somebody else put a file there, which is better than deleting that too
     }
 
     private void closeSegments() throws IOException {
