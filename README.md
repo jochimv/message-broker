@@ -7,7 +7,7 @@ It is a learning project, written from the public protocol documentation. It is 
 
 ## What it does
 
-- Creates topics with one or more partitions
+- Creates topics with one or more partitions, and deletes them
 - Stores messages from ordinary producers and confirms them once they are on disk
 - Returns them in the same order, from any offset, and lets readers wait for new messages
 - Lets consumers form groups, which share the partitions and remember how far they have read
@@ -79,6 +79,7 @@ the file.
 | SyncGroup | 0 to 2 |
 | ApiVersions | 0 to 3 |
 | CreateTopics | 2 to 4 |
+| DeleteTopics | 1 to 3 |
 | InitProducerId | 0 to 1 |
 
 ## Limitations
@@ -87,7 +88,7 @@ the file.
 - Consumer groups have no fixed members (`group.instance.id`), and there are no tools to list or reset groups.
 - There are no transactions. A producer that retries after a lost connection can store a message twice, unless it
   numbers its messages (`enable.idempotence`).
-- Topics cannot be deleted or changed, and messages are never removed, so the disk fills up eventually.
+- Topics cannot be changed, and messages are only removed with their topic, so the disk fills up eventually.
 - Topic settings are refused.
 - Looking up an offset by time finds the right batch, not the exact message in it, so a reader can get a few older
   messages first.
@@ -108,6 +109,7 @@ The checks in `src/test/python` start the built broker and use a real client:
 pip install -r src/test/python/requirements.txt
 python src/test/python/hello.py                # connects and reads the supported versions
 python src/test/python/topics.py               # creates topics, also across a restart
+python src/test/python/delete.py               # deletes topics in use, and kills the broker meanwhile
 python src/test/python/messages.py             # 100,000 messages with each compression type
 python src/test/python/concurrent_clients.py   # several producers and readers at the same time
 python src/test/python/groups.py               # consumer groups

@@ -13,6 +13,7 @@ import broker.topic.PartitionLogs;
 import java.io.IOException;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
+import java.nio.channels.ClosedChannelException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -92,6 +93,8 @@ public final class FetchHandler {
                 return new PartitionResult(fetch.index(), ErrorCode.NONE, log.endOffset(), log.startOffset(), records);
             } catch (OffsetOutOfRangeException e) {
                 return failed(fetch, ErrorCode.OFFSET_OUT_OF_RANGE);
+            } catch (ClosedChannelException e) {
+                return failed(fetch, ErrorCode.UNKNOWN_TOPIC_OR_PARTITION); // the topic was deleted meanwhile
             } catch (IOException e) {
                 LOG.log(Level.ERROR, "Cannot read " + topic + "-" + fetch.index(), e);
                 return failed(fetch, ErrorCode.STORAGE_ERROR);

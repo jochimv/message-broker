@@ -6,6 +6,7 @@ import broker.handler.ApiVersionsHandler;
 import broker.handler.AppendSignal;
 import broker.handler.BrokerIdentity;
 import broker.handler.CreateTopicsHandler;
+import broker.handler.DeleteTopicsHandler;
 import broker.handler.FetchHandler;
 import broker.handler.GroupHandler;
 import broker.handler.GroupOffsetsHandler;
@@ -20,6 +21,7 @@ import broker.protocol.ApiVersionsResponse;
 import broker.protocol.ByteReader;
 import broker.protocol.ByteWriter;
 import broker.protocol.CreateTopicsRequest;
+import broker.protocol.DeleteTopicsRequest;
 import broker.protocol.FetchRequest;
 import broker.protocol.FindCoordinatorRequest;
 import broker.protocol.HeartbeatRequest;
@@ -48,6 +50,7 @@ public final class RequestRouter {
     private final GroupHandler groupHandler;
     private final GroupOffsetsHandler groupOffsetsHandler;
     private final CreateTopicsHandler createTopicsHandler;
+    private final DeleteTopicsHandler deleteTopicsHandler;
     private final InitProducerIdHandler initProducerIdHandler;
 
     public RequestRouter(BrokerIdentity identity, TopicRegistry topics, PartitionLogs logs, OffsetStore offsets,
@@ -62,6 +65,8 @@ public final class RequestRouter {
         this.listOffsetsHandler = new ListOffsetsHandler(logs);
         this.metadataHandler = new MetadataHandler(identity, topics);
         this.createTopicsHandler = new CreateTopicsHandler(identity, topics);
+        this.deleteTopicsHandler = new DeleteTopicsHandler(topics, logs, offsets, signal);
+        deleteTopicsHandler.finishInterrupted();
     }
 
     /**
@@ -155,6 +160,11 @@ public final class RequestRouter {
                 CreateTopicsRequest request = CreateTopicsRequest.read(in);
                 in.expectEnd();
                 createTopicsHandler.handle(request).write(out);
+            }
+            case DELETE_TOPICS -> {
+                DeleteTopicsRequest request = DeleteTopicsRequest.read(in);
+                in.expectEnd();
+                deleteTopicsHandler.handle(request).write(out);
             }
             case INIT_PRODUCER_ID -> {
                 InitProducerIdRequest request = InitProducerIdRequest.read(in);

@@ -70,10 +70,20 @@ public final class GroupOffsetsHandler {
         }
         try {
             return groups.findOrCreate(request.groupId()).commit(request.generation(), request.memberId(),
-                    () -> offsets.commit(request.groupId(), valid));
+                    () -> commit(request.groupId(), valid));
         } catch (IOException e) {
             LOG.log(Level.ERROR, "Cannot store the offsets of group " + request.groupId(), e);
             return ErrorCode.STORAGE_ERROR;
+        }
+    }
+
+    private void commit(String group, Map<TopicPartition, CommittedOffset> valid) throws IOException {
+        offsets.commit(group, valid);
+        for (TopicPartition partition : valid.keySet()) {
+            if (topics.find(partition.topic()) == null) {
+                // Deleted since the check, so the deletion may not have seen these offsets.
+                offsets.deleteTopic(partition.topic());
+            }
         }
     }
 

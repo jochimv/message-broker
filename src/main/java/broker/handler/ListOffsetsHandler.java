@@ -11,6 +11,7 @@ import broker.topic.PartitionLogs;
 import java.io.IOException;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
+import java.nio.channels.ClosedChannelException;
 
 /** Tells clients where a partition starts and ends, and where to find the messages from some time on. */
 public final class ListOffsetsHandler {
@@ -51,6 +52,8 @@ public final class ListOffsetsHandler {
                     ? new PartitionResult(query.index(), ErrorCode.NONE, UNKNOWN, UNKNOWN, UNKNOWN)
                     : new PartitionResult(query.index(), ErrorCode.NONE, found.time(), found.offset(),
                             PartitionLog.LEADER_EPOCH);
+        } catch (ClosedChannelException e) {
+            return failed(query, ErrorCode.UNKNOWN_TOPIC_OR_PARTITION); // the topic was deleted meanwhile
         } catch (IOException e) {
             LOG.log(Level.ERROR, "Cannot read " + topic + "-" + query.index(), e);
             return failed(query, ErrorCode.STORAGE_ERROR);

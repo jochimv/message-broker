@@ -14,6 +14,7 @@ import broker.topic.PartitionLogs;
 import java.io.IOException;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
+import java.nio.channels.ClosedChannelException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -65,6 +66,8 @@ public final class ProduceHandler {
                 case OLD_DUPLICATE -> ErrorCode.DUPLICATE_SEQUENCE_NUMBER;
                 case OLD_EPOCH -> ErrorCode.INVALID_PRODUCER_EPOCH;
             }, e.getMessage());
+        } catch (ClosedChannelException e) {
+            return failed(partition, ErrorCode.UNKNOWN_TOPIC_OR_PARTITION, "The topic was deleted");
         } catch (IOException e) {
             LOG.log(Level.ERROR, "Cannot store messages in " + topic + "-" + partition.index(), e);
             return failed(partition, ErrorCode.STORAGE_ERROR, "The messages could not be stored");
