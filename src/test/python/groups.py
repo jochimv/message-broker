@@ -6,7 +6,8 @@ Usage: python src/test/python/groups.py   (after `mvn verify`)
 import tempfile
 import time
 
-from confluent_kafka import Consumer, KafkaError, Producer, TopicPartition
+from confluent_kafka import Consumer, ConsumerGroupState, KafkaError, Producer, TopicPartition
+from confluent_kafka.admin import AdminClient
 
 from broker_process import Broker
 from messages import PARTITIONS, create_topic
@@ -128,6 +129,20 @@ def check_consumer_that_stops_polling_is_replaced(address):
     silent.close()
 
 
+def check_groups_are_shown(address):
+    admin = AdminClient({"bootstrap.servers": address})
+    listed = {g.group_id for g in admin.list_consumer_groups(request_timeout=10).result().valid}
+    if not {"continue", "another group"} <= listed or "silent" not in listed:
+        raise AssertionError(f"groups are missing: {listed}")
+    member = Member(address, "continue", "shown")
+    poll_until([member], lambda: len(member.partitions) == PARTITIONS, "the consumer gets everything")
+    shown = admin.describe_consumer_groups(["shown"], request_timeout=10)["shown"].result()
+    check_equal((shown.state, len(shown.members)), (ConsumerGroupState.STABLE, 1), "state and members")
+    check_equal({p.partition for p in shown.members[0].assignment.topic_partitions}, set(range(PARTITIONS)),
+                "partitions of the member")
+    member.close()
+
+
 def committed(address, group, topic):
     consumer = Consumer({"bootstrap.servers": address, "group.id": group})
     try:
@@ -144,6 +159,7 @@ def main():
             for strategy in ("range", "roundrobin", "cooperative-sticky"):
                 check_sharing(broker.address, strategy)
             check_consumer_that_stops_polling_is_replaced(broker.address)
+            check_groups_are_shown(broker.address)
             create_topic(broker.address, "restart")
             send(broker.address, "restart", range(30))
             survivor = Member(broker.address, "restart", "restart")

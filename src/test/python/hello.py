@@ -25,6 +25,8 @@ EXPECTED = {
     "Heartbeat (12) Versions 0..2",
     "LeaveGroup (13) Versions 0..2",
     "SyncGroup (14) Versions 0..2",
+    "DescribeGroups (15) Versions 0..4",
+    "ListGroups (16) Versions 0..2",
     "ApiVersion (18) Versions 0..3",
     "CreateTopics (19) Versions 2..4",
     "DeleteTopics (20) Versions 1..3",

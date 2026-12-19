@@ -77,6 +77,8 @@ the file.
 | Heartbeat | 0 to 2 |
 | LeaveGroup | 0 to 2 |
 | SyncGroup | 0 to 2 |
+| DescribeGroups | 0 to 4 |
+| ListGroups | 0 to 2 |
 | ApiVersions | 0 to 3 |
 | CreateTopics | 2 to 4 |
 | DeleteTopics | 1 to 3 |
@@ -85,7 +87,7 @@ the file.
 ## Limitations
 
 - There is one server and no replication. If its disk is lost, the messages are lost.
-- Consumer groups have no fixed members (`group.instance.id`), and there are no tools to list or reset groups.
+- Consumer groups have no fixed members (`group.instance.id`).
 - There are no transactions. A producer that retries after a lost connection can store a message twice, unless it
   numbers its messages (`enable.idempotence`).
 - Topics cannot be changed, and messages are only removed with their topic, so the disk fills up eventually.

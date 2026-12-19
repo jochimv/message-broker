@@ -29,7 +29,24 @@ import java.util.concurrent.locks.ReentrantLock;
  * the next time limit passes.
  */
 public final class Group {
-    private enum State { EMPTY, JOINING, SYNCING, STABLE }
+    private enum State {
+        EMPTY("Empty"), JOINING("PreparingRebalance"), SYNCING("CompletingRebalance"), STABLE("Stable");
+
+        /** The name that clients know. */
+        private final String publicName;
+
+        State(String publicName) {
+            this.publicName = publicName;
+        }
+    }
+
+    /** @param protocol empty while the members have not agreed on one */
+    public record Description(String state, String protocolType, String protocol, List<MemberDescription> members) {
+        public static final Description EMPTY = new Description(State.EMPTY.publicName, "", "", List.of());
+    }
+
+    public record MemberDescription(String id, String clientId, byte[] metadata, byte[] assignment) {
+    }
 
     /** A way to divide partitions that a member supports, with data that only the members understand. */
     public record Protocol(String name, byte[] metadata) {
@@ -60,6 +77,7 @@ public final class Group {
 
     private static final class Member {
         private final String id;
+        private final String clientId;
         private long sessionNanos;
         private long rebalanceNanos;
         private List<Protocol> protocols;
@@ -71,8 +89,9 @@ public final class Group {
         private int syncRequestsWaiting;
         private byte[] assignment = new byte[0];
 
-        Member(String id) {
+        Member(String id, String clientId) {
             this.id = id;
+            this.clientId = clientId;
         }
 
         void touch(long now) {
@@ -155,7 +174,7 @@ public final class Group {
                 return resultFor(member); // the earlier answer probably got lost
             }
             if (member == null) {
-                member = new Member(id);
+                member = new Member(id, clientId);
                 members.put(id, member);
             }
             member.sessionNanos = sessionNanos;
@@ -281,6 +300,20 @@ public final class Group {
             }
             action.run();
             return ErrorCode.NONE;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    public Description describe() {
+        lock.lock();
+        try {
+            removeExpired(System.nanoTime());
+            boolean agreed = state == State.SYNCING || state == State.STABLE;
+            return new Description(state.publicName, protocolType, agreed ? protocolName : "", members.values().stream()
+                    .map(member -> new MemberDescription(member.id, member.clientId,
+                            agreed ? member.metadataFor(protocolName) : new byte[0], member.assignment))
+                    .toList());
         } finally {
             lock.unlock();
         }

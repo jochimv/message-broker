@@ -34,6 +34,29 @@ class GroupCodecTest {
     }
 
     @Test
+    void listGroups() {
+        ListGroupsResponse response = new ListGroupsResponse(List.of(new ListGroupsResponse.ListedGroup("g", "c")));
+        String body = "0000 00000001 " + GROUP + "0001 63";
+        assertBytes(body, out -> response.write(out, (short) 0));
+        assertBytes(THROTTLE + body, out -> response.write(out, (short) 1));
+        assertBytes(THROTTLE + body, out -> response.write(out, (short) 2));
+    }
+
+    @Test
+    void describeGroups() {
+        DescribeGroupsResponse response = new DescribeGroupsResponse(List.of(new DescribeGroupsResponse.DescribedGroup(
+                "g", "S", "c", "r", List.of(new DescribeGroupsResponse.Member("m", "i", new byte[] {1}, new byte[] {2, 3})))));
+        for (short version = 0; version <= 4; version++) {
+            short v = version;
+            assertEquals(new DescribeGroupsRequest(List.of("g")), read("00000001 " + GROUP + (v >= 3 ? "01" : ""),
+                    in -> DescribeGroupsRequest.read(in, v)));
+            assertBytes((v >= 1 ? THROTTLE : "") + "00000001 0000 " + GROUP + "0001 53 0001 63 0001 72 00000001 "
+                    + MEMBER + (v >= 4 ? "ffff " : "") + "0001 69 0000 00000001 01 00000002 0203"
+                    + (v >= 3 ? "80000000" : ""), out -> response.write(out, v));
+        }
+    }
+
+    @Test
     void joinGroup() {
         String end = MEMBER + "0001 63 00000001 0001 72 00000002 aabb";
         for (short version = 0; version <= 4; version++) {

@@ -1,16 +1,20 @@
 package broker.handler;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import broker.group.GroupCoordinator;
 import broker.group.OffsetStore;
+import broker.protocol.DescribeGroupsRequest;
+import broker.protocol.DescribeGroupsResponse.DescribedGroup;
 import broker.protocol.ErrorCode;
 import broker.protocol.FindCoordinatorRequest;
 import broker.protocol.HeartbeatRequest;
 import broker.protocol.JoinGroupRequest;
 import broker.protocol.JoinGroupResponse;
 import broker.protocol.LeaveGroupRequest;
+import broker.protocol.ListGroupsResponse.ListedGroup;
 import broker.protocol.OffsetCommitRequest;
 import broker.protocol.OffsetCommitRequest.PartitionCommit;
 import broker.protocol.OffsetCommitRequest.TopicCommit;
@@ -37,6 +41,7 @@ class GroupHandlersTest {
     private OffsetStore store;
     private GroupHandler groups;
     private GroupOffsetsHandler offsets;
+    private GroupAdminHandler admin;
 
     @BeforeEach
     void open() throws IOException {
@@ -46,6 +51,7 @@ class GroupHandlersTest {
         GroupCoordinator coordinator = new GroupCoordinator();
         groups = new GroupHandler(new BrokerIdentity(0, "h", 9092), coordinator);
         offsets = new GroupOffsetsHandler(topics, coordinator, store);
+        admin = new GroupAdminHandler(coordinator, store);
     }
 
     @AfterEach
@@ -61,6 +67,36 @@ class GroupHandlersTest {
         assertEquals(9092, response.port());
         assertEquals(ErrorCode.INVALID_REQUEST,
                 groups.findCoordinator(new FindCoordinatorRequest("g", (byte) 1)).error());
+    }
+
+    @Test
+    void groupsAreShownWhileTheyHaveMembersOrOffsets() {
+        assertEquals(List.of(), admin.list().groups());
+        assertEquals("Dead", describe("g").state());
+
+        String member = join("g", 6000, "client").memberId();
+        assertEquals("CompletingRebalance", describe("g").state());
+        groups.sync(new SyncGroupRequest("g", 1, member, Map.of(member, new byte[] {1, 2})));
+        DescribedGroup stable = describe("g");
+        assertEquals("Stable", stable.state());
+        assertEquals("consumer", stable.protocolType());
+        assertEquals(1, stable.members().size());
+        assertEquals(member, stable.members().get(0).id());
+        assertEquals("client", stable.members().get(0).clientId());
+        assertArrayEquals(new byte[] {1, 2}, stable.members().get(0).assignment());
+
+        commit("offsets-only", -1, "", new PartitionCommit(0, 5, null));
+        assertEquals(List.of(new ListedGroup("g", "consumer"), new ListedGroup("offsets-only", "")),
+                admin.list().groups());
+        assertEquals("Empty", describe("offsets-only").state());
+
+        groups.leave(new LeaveGroupRequest("g", member));
+        assertEquals("Dead", describe("g").state());
+        assertEquals(List.of(new ListedGroup("offsets-only", "")), admin.list().groups());
+    }
+
+    private DescribedGroup describe(String group) {
+        return admin.describe(new DescribeGroupsRequest(List.of(group))).groups().get(0);
     }
 
     @Test

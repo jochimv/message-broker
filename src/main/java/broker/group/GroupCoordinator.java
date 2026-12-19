@@ -1,6 +1,7 @@
 package broker.group;
 
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -13,6 +14,11 @@ public final class GroupCoordinator {
     /** Returns the group, or null if nobody has joined it. */
     public Group find(String groupId) {
         return groups.get(groupId);
+    }
+
+    /** Returns the groups that somebody has used since the start, also if they have no members any more. */
+    public Set<String> ids() {
+        return Set.copyOf(groups.keySet());
     }
 
     public Group findOrCreate(String groupId) {

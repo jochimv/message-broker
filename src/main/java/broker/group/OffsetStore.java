@@ -17,6 +17,7 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.zip.CRC32C;
 
@@ -70,6 +71,16 @@ public final class OffsetStore implements AutoCloseable {
         lock.lock();
         try {
             return Map.copyOf(groups.getOrDefault(group, Map.of()));
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Returns all groups with committed offsets. */
+    public Set<String> groupIds() {
+        lock.lock();
+        try {
+            return Set.copyOf(groups.keySet());
         } finally {
             lock.unlock();
         }

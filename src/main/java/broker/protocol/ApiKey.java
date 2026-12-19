@@ -13,6 +13,8 @@ public enum ApiKey {
     HEARTBEAT(12, 0, 2),
     LEAVE_GROUP(13, 0, 2),
     SYNC_GROUP(14, 0, 2),
+    DESCRIBE_GROUPS(15, 0, 4),
+    LIST_GROUPS(16, 0, 2),
     API_VERSIONS(18, 0, 3, 3),
     CREATE_TOPICS(19, 2, 4),
     DELETE_TOPICS(20, 1, 3),

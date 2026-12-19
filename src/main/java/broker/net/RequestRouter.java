@@ -8,6 +8,7 @@ import broker.handler.BrokerIdentity;
 import broker.handler.CreateTopicsHandler;
 import broker.handler.DeleteTopicsHandler;
 import broker.handler.FetchHandler;
+import broker.handler.GroupAdminHandler;
 import broker.handler.GroupHandler;
 import broker.handler.GroupOffsetsHandler;
 import broker.handler.InitProducerIdHandler;
@@ -22,6 +23,7 @@ import broker.protocol.ByteReader;
 import broker.protocol.ByteWriter;
 import broker.protocol.CreateTopicsRequest;
 import broker.protocol.DeleteTopicsRequest;
+import broker.protocol.DescribeGroupsRequest;
 import broker.protocol.FetchRequest;
 import broker.protocol.FindCoordinatorRequest;
 import broker.protocol.HeartbeatRequest;
@@ -49,6 +51,7 @@ public final class RequestRouter {
     private final MetadataHandler metadataHandler;
     private final GroupHandler groupHandler;
     private final GroupOffsetsHandler groupOffsetsHandler;
+    private final GroupAdminHandler groupAdminHandler;
     private final CreateTopicsHandler createTopicsHandler;
     private final DeleteTopicsHandler deleteTopicsHandler;
     private final InitProducerIdHandler initProducerIdHandler;
@@ -59,6 +62,7 @@ public final class RequestRouter {
         GroupCoordinator groups = new GroupCoordinator();
         this.groupHandler = new GroupHandler(identity, groups);
         this.groupOffsetsHandler = new GroupOffsetsHandler(topics, groups, offsets);
+        this.groupAdminHandler = new GroupAdminHandler(groups, offsets);
         AppendSignal signal = new AppendSignal();
         this.produceHandler = new ProduceHandler(logs, signal);
         this.fetchHandler = new FetchHandler(logs, signal);
@@ -155,6 +159,15 @@ public final class RequestRouter {
                 SyncGroupRequest request = SyncGroupRequest.read(in);
                 in.expectEnd();
                 groupHandler.sync(request).write(out, version);
+            }
+            case DESCRIBE_GROUPS -> {
+                DescribeGroupsRequest request = DescribeGroupsRequest.read(in, version);
+                in.expectEnd();
+                groupAdminHandler.describe(request).write(out, version);
+            }
+            case LIST_GROUPS -> {
+                in.expectEnd(); // the request has no fields
+                groupAdminHandler.list().write(out, version);
             }
             case CREATE_TOPICS -> {
                 CreateTopicsRequest request = CreateTopicsRequest.read(in);
