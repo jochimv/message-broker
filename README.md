@@ -10,6 +10,7 @@ It is a learning project, written from the public protocol documentation. It is 
 - Creates topics with one or more partitions
 - Stores messages from ordinary producers and confirms them once they are on disk
 - Returns them in the same order, from any offset, and lets readers wait for new messages
+- Lets consumers form groups, which share the partitions and remember how far they have read
 - Accepts messages without compression and with gzip, snappy, lz4 or zstd
 - Keeps every confirmed message when the process is killed, and removes half-written ones at the next start
 
@@ -26,7 +27,7 @@ The broker now listens on `127.0.0.1:9092` and stores its data in `./data`. For 
 `pip install confluent-kafka`:
 
 ```python
-from confluent_kafka import Consumer, Producer, TopicPartition
+from confluent_kafka import Consumer, Producer
 from confluent_kafka.admin import AdminClient, NewTopic
 
 server = {"bootstrap.servers": "127.0.0.1:9092"}
@@ -38,8 +39,8 @@ producer = Producer(server)
 producer.produce("hello", b"first message")
 producer.flush()
 
-consumer = Consumer(server | {"group.id": "unused", "enable.auto.commit": False})
-consumer.assign([TopicPartition("hello", 0, 0)])
+consumer = Consumer(server | {"group.id": "readers", "auto.offset.reset": "earliest"})
+consumer.subscribe(["hello"])
 print(consumer.poll(10).value())
 consumer.close()
 ```
@@ -69,13 +70,20 @@ the file.
 | Fetch | 4 to 11 |
 | ListOffsets | 1 to 5 |
 | Metadata | 1 to 8 |
+| OffsetCommit | 2 to 6 |
+| OffsetFetch | 1 to 5 |
+| FindCoordinator | 0 to 2 |
+| JoinGroup | 0 to 4 |
+| Heartbeat | 0 to 2 |
+| LeaveGroup | 0 to 2 |
+| SyncGroup | 0 to 2 |
 | ApiVersions | 0 to 3 |
 | CreateTopics | 2 to 4 |
 
 ## Limitations
 
 - There is one server and no replication. If its disk is lost, the messages are lost.
-- There are no consumer groups and no stored offsets. Consumers must use `assign()` with explicit offsets.
+- Consumer groups have no fixed members (`group.instance.id`), and there are no tools to list or reset groups.
 - There are no transactions and no idempotent producers. A producer that retries after a lost connection can store
   a message twice.
 - Topics cannot be deleted or changed, and messages are never removed, so the disk fills up eventually.
@@ -84,8 +92,6 @@ the file.
 - Idle connections are never closed, and their number is not limited.
 - Starting reads and checks every stored message, so it takes longer the more data there is.
 - If a message in an older file is damaged, that partition stays unavailable. The log says which file it is.
-- Some clients, such as `confluent-kafka`, only use lz4 with brokers that have consumer groups. With this one they
-  send those messages uncompressed.
 - Development and testing happened on Windows so far, although Linux is the intended platform.
 
 ## Tests
@@ -101,6 +107,7 @@ python src/test/python/hello.py                # connects and reads the supporte
 python src/test/python/topics.py               # creates topics, also across a restart
 python src/test/python/messages.py             # 100,000 messages with each compression type
 python src/test/python/concurrent_clients.py   # several producers and readers at the same time
+python src/test/python/groups.py               # consumer groups
 python src/test/python/crash.py 200            # kills the broker 200 times and checks the data
 ```
 
@@ -114,5 +121,6 @@ python src/test/python/crash.py 200            # kills the broker 200 times and 
 | `broker.net` | Connections, one virtual thread each, and splitting them into requests |
 | `broker.protocol` | Reading requests and writing responses, for each version |
 | `broker.handler` | What each request does |
+| `broker.group` | Members and committed offsets of consumer groups |
 | `broker.topic` | The list of topics, and the log of each partition |
 | `broker.log` | Files on disk: segments, search by offset, recovery |
