@@ -12,6 +12,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class TopicFileTest {
+    private static final TopicFile.Content NOTHING = new TopicFile.Content(List.of(), List.of());
+    private static final List<Topic> DELETING = List.of(new Topic("old", 2), new Topic("deleting", 1));
     private static final List<Topic> TOPICS = List.of(new Topic("orders", 3), new Topic("a.b_c-1", 10_000));
 
     @TempDir
@@ -19,28 +21,28 @@ class TopicFileTest {
 
     @Test
     void missingFileMeansNoTopics() throws IOException {
-        assertEquals(List.of(), new TopicFile(dir).load());
+        assertEquals(NOTHING, new TopicFile(dir).load());
     }
 
     @Test
     void savedTopicsAreLoadedAgain() throws IOException {
-        new TopicFile(dir).save(TOPICS);
-        assertEquals(TOPICS, new TopicFile(dir).load());
+        new TopicFile(dir).save(TOPICS, DELETING);
+        assertEquals(new TopicFile.Content(TOPICS, DELETING), new TopicFile(dir).load());
 
-        new TopicFile(dir).save(List.of());
-        assertEquals(List.of(), new TopicFile(dir).load());
+        new TopicFile(dir).save(List.of(), List.of());
+        assertEquals(NOTHING, new TopicFile(dir).load());
     }
 
     @Test
     void unfinishedTemporaryFileIsIgnored() throws IOException {
-        new TopicFile(dir).save(TOPICS);
+        new TopicFile(dir).save(TOPICS, DELETING);
         Files.writeString(dir.resolve("topics.meta.tmp"), "topics 1\nord");
-        assertEquals(TOPICS, new TopicFile(dir).load());
+        assertEquals(new TopicFile.Content(TOPICS, DELETING), new TopicFile(dir).load());
     }
 
     @Test
     void fileCutAtAnyPositionIsRefused() throws IOException {
-        new TopicFile(dir).save(TOPICS);
+        new TopicFile(dir).save(TOPICS, DELETING);
         Path file = dir.resolve("topics.meta");
         byte[] valid = Files.readAllBytes(file);
         for (int length = 0; length < valid.length; length++) {
@@ -51,7 +53,7 @@ class TopicFileTest {
 
     @Test
     void anyChangedByteIsRefused() throws IOException {
-        new TopicFile(dir).save(TOPICS);
+        new TopicFile(dir).save(TOPICS, DELETING);
         Path file = dir.resolve("topics.meta");
         byte[] valid = Files.readAllBytes(file);
         for (int i = 0; i < valid.length; i++) {

@@ -44,6 +44,40 @@ class TopicRegistryTest {
     }
 
     @Test
+    void deletedTopicIsHiddenButKeepsItsNameUntilItsDataIsGone() throws IOException {
+        TopicRegistry registry = TopicRegistry.open(dir);
+        Topic orders = new Topic("orders", 3);
+        registry.create(orders);
+        registry.create(new Topic("events", 1));
+        assertNull(registry.startDeletion("missing"));
+        assertEquals(orders, registry.startDeletion("orders"));
+
+        for (TopicRegistry current : List.of(registry, TopicRegistry.open(dir))) {
+            assertNull(current.find("orders"));
+            assertEquals(List.of(new Topic("events", 1)), current.all());
+            assertEquals(List.of(orders), current.deleting());
+            assertFalse(current.create(new Topic("orders", 1)));
+            assertEquals(orders, current.startDeletion("orders")); // so a failed deletion can be repeated
+        }
+
+        registry.finishDeletion(orders);
+        assertEquals(List.of(), TopicRegistry.open(dir).deleting());
+        assertNull(registry.startDeletion("orders"));
+        assertTrue(registry.create(new Topic("orders", 1)));
+        assertEquals(1, TopicRegistry.open(dir).find("orders").partitionCount());
+    }
+
+    @Test
+    void topicWhoseDeletionCannotBeSavedStays() throws IOException {
+        TopicRegistry registry = TopicRegistry.open(dir);
+        registry.create(new Topic("orders", 3));
+        Files.createDirectory(dir.resolve("topics.meta.tmp")); // makes writing the temporary file fail
+        assertThrows(IOException.class, () -> registry.startDeletion("orders"));
+        assertEquals(3, registry.find("orders").partitionCount());
+        assertEquals(List.of(), registry.deleting());
+    }
+
+    @Test
     void topicThatCannotBeSavedIsNotCreated() throws IOException {
         TopicRegistry registry = TopicRegistry.open(dir);
         Files.createDirectory(dir.resolve("topics.meta.tmp")); // makes writing the temporary file fail

@@ -8,42 +8,92 @@ import java.util.List;
 import java.util.SortedMap;
 import java.util.TreeMap;
 
-/** All topics of this broker. A topic becomes visible only after it is safely on disk. */
+/**
+ * All topics of this broker. A topic becomes visible only after it is safely on disk.
+ *
+ * <p>Deleting one takes two steps. {@link #startDeletion} hides it for good, but keeps its name taken. After its
+ * data is gone, {@link #finishDeletion} frees the name. So a new topic never gets the data of an old one, even if
+ * the broker crashes in between.
+ */
 public final class TopicRegistry {
     private final TopicFile file;
 
     /** Never modified, only replaced, so readers need no lock. */
     private volatile SortedMap<String, Topic> topics;
+    private SortedMap<String, Topic> deleting; // guarded by this, and replaced like topics
 
-    private TopicRegistry(TopicFile file, SortedMap<String, Topic> topics) {
+    private TopicRegistry(TopicFile file, SortedMap<String, Topic> topics, SortedMap<String, Topic> deleting) {
         this.file = file;
         this.topics = topics;
+        this.deleting = deleting;
     }
 
     /** Loads the topics from the data directory, creating the directory if needed. */
     public static TopicRegistry open(Path dataDir) throws IOException {
         Files.createDirectories(dataDir);
         TopicFile file = new TopicFile(dataDir);
-        SortedMap<String, Topic> topics = new TreeMap<>();
-        for (Topic topic : file.load()) {
-            topics.put(topic.name(), topic);
+        TopicFile.Content content = file.load();
+        return new TopicRegistry(file, byName(content.topics()), byName(content.deleting()));
+    }
+
+    private static SortedMap<String, Topic> byName(List<Topic> list) {
+        SortedMap<String, Topic> map = new TreeMap<>();
+        for (Topic topic : list) {
+            map.put(topic.name(), topic);
         }
-        return new TopicRegistry(file, Collections.unmodifiableSortedMap(topics));
+        return Collections.unmodifiableSortedMap(map);
     }
 
     /**
-     * @return false if a topic with this name already exists
+     * @return false if a topic with this name already exists or is not completely deleted yet
      * @throws IOException if the topic could not be saved; it is then not created
      */
     public synchronized boolean create(Topic topic) throws IOException {
-        if (topics.containsKey(topic.name())) {
+        if (topics.containsKey(topic.name()) || deleting.containsKey(topic.name())) {
             return false;
         }
         SortedMap<String, Topic> changed = new TreeMap<>(topics);
         changed.put(topic.name(), topic);
-        file.save(changed.values());
-        topics = Collections.unmodifiableSortedMap(changed);
+        replace(changed, deleting);
         return true;
+    }
+
+    /**
+     * Hides the topic, also after a restart.
+     *
+     * @return the topic, also if its deletion had started before, or null if it does not exist
+     * @throws IOException if this could not be saved; nothing has changed then
+     */
+    public synchronized Topic startDeletion(String name) throws IOException {
+        Topic topic = topics.get(name);
+        if (topic == null) {
+            return deleting.get(name);
+        }
+        SortedMap<String, Topic> remaining = new TreeMap<>(topics);
+        remaining.remove(name);
+        SortedMap<String, Topic> marked = new TreeMap<>(deleting);
+        marked.put(name, topic);
+        replace(remaining, marked);
+        return topic;
+    }
+
+    /** Frees the name. Call this when no data of the topic is left. */
+    public synchronized void finishDeletion(Topic topic) throws IOException {
+        SortedMap<String, Topic> marked = new TreeMap<>(deleting);
+        marked.remove(topic.name());
+        replace(topics, marked);
+    }
+
+    /** Returns the topics whose deletion has started but not finished. */
+    public synchronized List<Topic> deleting() {
+        return List.copyOf(deleting.values());
+    }
+
+    private void replace(SortedMap<String, Topic> newTopics, SortedMap<String, Topic> newDeleting)
+            throws IOException {
+        file.save(newTopics.values(), newDeleting.values());
+        topics = Collections.unmodifiableSortedMap(newTopics);
+        deleting = Collections.unmodifiableSortedMap(newDeleting);
     }
 
     /** Returns the topic, or null if it does not exist. */
