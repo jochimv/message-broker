@@ -38,9 +38,10 @@ class Expected:
 
 
 def write_until_killed(broker, expected, rng):
-    # Without retries, so that every message is stored at most once.
-    producer = Producer({"bootstrap.servers": broker.address, "message.send.max.retries": 0,
-                         "linger.ms": rng.choice([0, 1, 5]), "message.timeout.ms": 5000})
+    # Every message is stored at most once: either the producer never retries, or it numbers its messages.
+    once = {"enable.idempotence": True} if rng.random() < 0.5 else {"message.send.max.retries": 0}
+    producer = Producer(once | {"bootstrap.servers": broker.address,
+                                "linger.ms": rng.choice([0, 1, 5]), "message.timeout.ms": 5000})
     stop = threading.Event()
 
     def on_delivery(number):

@@ -9,9 +9,11 @@ import broker.handler.CreateTopicsHandler;
 import broker.handler.FetchHandler;
 import broker.handler.GroupHandler;
 import broker.handler.GroupOffsetsHandler;
+import broker.handler.InitProducerIdHandler;
 import broker.handler.ListOffsetsHandler;
 import broker.handler.MetadataHandler;
 import broker.handler.ProduceHandler;
+import broker.log.ProducerIds;
 import broker.protocol.ApiKey;
 import broker.protocol.ApiVersionsRequest;
 import broker.protocol.ApiVersionsResponse;
@@ -21,6 +23,7 @@ import broker.protocol.CreateTopicsRequest;
 import broker.protocol.FetchRequest;
 import broker.protocol.FindCoordinatorRequest;
 import broker.protocol.HeartbeatRequest;
+import broker.protocol.InitProducerIdRequest;
 import broker.protocol.JoinGroupRequest;
 import broker.protocol.LeaveGroupRequest;
 import broker.protocol.ListOffsetsRequest;
@@ -45,8 +48,11 @@ public final class RequestRouter {
     private final GroupHandler groupHandler;
     private final GroupOffsetsHandler groupOffsetsHandler;
     private final CreateTopicsHandler createTopicsHandler;
+    private final InitProducerIdHandler initProducerIdHandler;
 
-    public RequestRouter(BrokerIdentity identity, TopicRegistry topics, PartitionLogs logs, OffsetStore offsets) {
+    public RequestRouter(BrokerIdentity identity, TopicRegistry topics, PartitionLogs logs, OffsetStore offsets,
+            ProducerIds producerIds) {
+        this.initProducerIdHandler = new InitProducerIdHandler(producerIds);
         GroupCoordinator groups = new GroupCoordinator();
         this.groupHandler = new GroupHandler(identity, groups);
         this.groupOffsetsHandler = new GroupOffsetsHandler(topics, groups, offsets);
@@ -149,6 +155,11 @@ public final class RequestRouter {
                 CreateTopicsRequest request = CreateTopicsRequest.read(in);
                 in.expectEnd();
                 createTopicsHandler.handle(request).write(out);
+            }
+            case INIT_PRODUCER_ID -> {
+                InitProducerIdRequest request = InitProducerIdRequest.read(in);
+                in.expectEnd();
+                initProducerIdHandler.handle(request).write(out);
             }
             case API_VERSIONS -> {
                 ApiVersionsRequest request = ApiVersionsRequest.read(in, version);

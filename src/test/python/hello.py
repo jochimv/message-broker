@@ -27,6 +27,7 @@ EXPECTED = {
     "SyncGroup (14) Versions 0..2",
     "ApiVersion (18) Versions 0..3",
     "CreateTopics (19) Versions 2..4",
+    "InitProducerId (22) Versions 0..1",
 }
 
 
