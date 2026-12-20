@@ -34,7 +34,7 @@ def write_until_killed(broker, confirmed):
     while broker.process.poll() is None:
         producer.produce("t", str(number).encode().ljust(VALUE), partition=0, on_delivery=on_delivery)
         number += 1
-        producer.poll(0.001)
+        producer.poll(0 if number % 10 else 0.001)
     confirmed["next"] = number
     producer.purge()
     producer.flush(10)

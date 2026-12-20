@@ -25,9 +25,13 @@ def write(address, topic, text, count, must_arrive=True):
                          "message.timeout.ms": 10000, "topic.metadata.propagation.max.ms": 0})
     failures = []
     for i in range(count):
-        producer.produce(topic, text.encode(), partition=i % PARTITIONS,
-                         on_delivery=lambda error, _: failures.append(error) if error else None)
-        producer.poll(0)
+        try:
+            producer.produce(topic, text.encode(), partition=i % PARTITIONS,
+                             on_delivery=lambda error, _: failures.append(error) if error else None)
+        except KafkaException:  # the client already knows that the topic is gone
+            if must_arrive:
+                raise
+        producer.poll(0 if i % 20 else 0.001)
     left = producer.flush(15)
     if must_arrive and (failures or left):
         raise AssertionError(f"messages were not stored: {left} waiting, {failures[:1]}")
