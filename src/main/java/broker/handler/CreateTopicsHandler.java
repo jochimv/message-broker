@@ -2,12 +2,14 @@ package broker.handler;
 
 import broker.protocol.CreateTopicsRequest;
 import broker.protocol.CreateTopicsRequest.Assignment;
+import broker.protocol.CreateTopicsRequest.Config;
 import broker.protocol.CreateTopicsRequest.NewTopic;
 import broker.protocol.CreateTopicsResponse;
 import broker.protocol.CreateTopicsResponse.TopicResult;
 import broker.protocol.ErrorCode;
 import broker.topic.Topic;
 import broker.topic.TopicRegistry;
+import broker.topic.TopicSettings;
 import java.io.IOException;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
@@ -44,9 +46,14 @@ public final class CreateTopicsHandler {
         if (topics.find(name) != null) {
             return alreadyExists(name);
         }
-        if (!requested.configs().isEmpty()) {
+        TopicSettings settings = TopicSettings.DEFAULT;
+        try {
+            for (Config config : requested.configs()) {
+                settings = settings.with(config.name(), config.value());
+            }
+        } catch (IllegalArgumentException e) {
             // Refused instead of ignored, so nobody relies on a setting that does nothing.
-            return new TopicResult(name, ErrorCode.INVALID_CONFIG, "Topic settings are not supported");
+            return new TopicResult(name, ErrorCode.INVALID_CONFIG, e.getMessage());
         }
 
         int partitionCount;
@@ -72,7 +79,7 @@ public final class CreateTopicsHandler {
 
         if (!validateOnly) {
             try {
-                if (!topics.create(new Topic(name, partitionCount))) {
+                if (!topics.create(new Topic(name, partitionCount, settings))) {
                     return alreadyExists(name); // another client was faster
                 }
             } catch (IOException e) {

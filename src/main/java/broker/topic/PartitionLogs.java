@@ -62,14 +62,24 @@ public final class PartitionLogs implements AutoCloseable {
         return logs;
     }
 
-    /** Deletes old messages in the background from now on. */
-    public void deleteOldMessagesRegularly(Retention retention, long intervalMillis) {
-        if (!retention.equals(Retention.FOREVER)) {
-            runRegularly("cleaner", intervalMillis, (key, log) -> deleteOldMessages(key, log, retention));
-        }
+    /**
+     * Deletes old messages in the background from now on.
+     *
+     * @param ofBroker applies to topics without their own settings
+     */
+    public void deleteOldMessagesRegularly(Retention ofBroker, long intervalMillis) {
+        runRegularly("cleaner", intervalMillis, (key, log) -> deleteOldMessages(key, log, ofBroker));
     }
 
-    private static void deleteOldMessages(Key key, PartitionLog log, Retention retention) {
+    private void deleteOldMessages(Key key, PartitionLog log, Retention ofBroker) {
+        Topic topic = topics.find(key.topic);
+        if (topic == null) {
+            return; // it is being deleted
+        }
+        Retention retention = topic.settings().retention(ofBroker);
+        if (retention.equals(Retention.FOREVER)) {
+            return;
+        }
         try {
             log.deleteOldMessages(retention, System.currentTimeMillis());
         } catch (ClosedChannelException e) {

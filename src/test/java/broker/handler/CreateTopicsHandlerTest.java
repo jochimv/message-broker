@@ -11,6 +11,7 @@ import broker.protocol.CreateTopicsRequest.NewTopic;
 import broker.protocol.CreateTopicsResponse.TopicResult;
 import broker.protocol.ErrorCode;
 import broker.topic.TopicRegistry;
+import broker.topic.TopicSettings;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -52,6 +53,13 @@ class CreateTopicsHandlerTest {
     }
 
     @Test
+    void settingsAreStored() throws IOException {
+        assertEquals(ErrorCode.NONE, create(new NewTopic("a", 1, (short) 1, List.of(),
+                List.of(new Config("retention.ms", "1000"), new Config("retention.bytes", null)))).error());
+        assertEquals(TopicSettings.DEFAULT.with("retention.ms", "1000"), TopicRegistry.open(dir).find("a").settings());
+    }
+
+    @Test
     void refusesInvalidTopics() {
         assertRefused(ErrorCode.INVALID_TOPIC, topic("../a", 1, 1));
         assertRefused(ErrorCode.INVALID_TOPIC, topic("", 1, 1));
@@ -60,8 +68,10 @@ class CreateTopicsHandlerTest {
         assertRefused(ErrorCode.INVALID_PARTITIONS, topic("a", Integer.MAX_VALUE, 1));
         assertRefused(ErrorCode.INVALID_REPLICATION_FACTOR, topic("a", 1, 0));
         assertRefused(ErrorCode.INVALID_REPLICATION_FACTOR, topic("a", 1, 2));
-        assertRefused(ErrorCode.INVALID_CONFIG,
-                new NewTopic("a", 1, (short) 1, List.of(), List.of(new Config("retention.ms", "1"))));
+        for (Config config : List.of(new Config("cleanup.policy", "compact"), new Config("retention.ms", "x"),
+                new Config("retention.ms", "-2"))) {
+            assertRefused(ErrorCode.INVALID_CONFIG, new NewTopic("a", 1, (short) 1, List.of(), List.of(config)));
+        }
     }
 
     @Test

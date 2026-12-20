@@ -55,7 +55,7 @@ def main():
             check(create(broker.address, NewTopic("orders", 3, 1)), KafkaError.TOPIC_ALREADY_EXISTS)
             check(create(broker.address, NewTopic("bad name", 1, 1)), KafkaError.TOPIC_EXCEPTION)
             check(create(broker.address, NewTopic("copies", 1, 2)), KafkaError.INVALID_REPLICATION_FACTOR)
-            check(create(broker.address, NewTopic("settings", 1, 1, config={"retention.ms": "1"})),
+            check(create(broker.address, NewTopic("settings", 1, 1, config={"cleanup.policy": "compact"})),
                   KafkaError.INVALID_CONFIG)
             check(list_topics(broker.address, "missing"), {"missing": (KafkaError.UNKNOWN_TOPIC_OR_PART, [])})
             check(list_topics(broker.address), {"orders": (None, [0, 1, 2])})

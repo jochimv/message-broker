@@ -7,6 +7,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.SortedMap;
 import java.util.TreeMap;
+import java.util.function.UnaryOperator;
 
 /**
  * All topics of this broker. A topic becomes visible only after it is safely on disk.
@@ -69,7 +70,23 @@ public final class TopicRegistry {
             return false;
         }
         SortedMap<String, Topic> changed = new TreeMap<>(topics);
-        changed.put(name, new Topic(name, partitionCount));
+        changed.put(name, new Topic(name, partitionCount, topic.settings()));
+        replace(changed, deleting);
+        return true;
+    }
+
+    /**
+     * @param change gets the current settings and returns the new ones
+     * @return false if there is no such topic
+     * @throws IOException if the change could not be saved; nothing has changed then
+     */
+    public synchronized boolean changeSettings(String name, UnaryOperator<TopicSettings> change) throws IOException {
+        Topic topic = topics.get(name);
+        if (topic == null) {
+            return false;
+        }
+        SortedMap<String, Topic> changed = new TreeMap<>(topics);
+        changed.put(name, new Topic(name, topic.partitionCount(), change.apply(topic.settings())));
         replace(changed, deleting);
         return true;
     }

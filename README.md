@@ -68,7 +68,8 @@ the file.
 | `connections.max.idle.ms` | `600000` | Close a connection when its client sends nothing for this long |
 
 Old messages are deleted in whole files, and the newest file of a partition always stays. So a partition can keep up
-to `segment.max.bytes` more than the limits say.
+to `segment.max.bytes` more than the limits say. A topic can have its own `retention.ms` and `retention.bytes`, where
+-1 means no limit. No other topic settings are supported.
 
 ## Supported requests
 
@@ -100,8 +101,7 @@ to `segment.max.bytes` more than the limits say.
 - Consumer groups have no fixed members (`group.instance.id`).
 - There are no transactions. A producer that retries after a lost connection can store a message twice, unless it
   numbers its messages (`enable.idempotence`).
-- All topics have the same limits for old messages, and by default there are none, so the disk fills up eventually.
-- Topic settings are refused.
+- By default there are no limits for old messages, so the disk fills up eventually.
 - Looking up an offset by time finds the right batch, not the exact message in it, so a reader can get a few older
   messages first.
 - There is no encryption and no authentication. Do not make the broker reachable from the internet.

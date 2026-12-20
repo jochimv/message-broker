@@ -8,8 +8,9 @@ import java.util.Collection;
 import java.util.List;
 
 /**
- * The list of topics on disk: a format line and one "name partitions" line per topic. The line of a topic whose
- * deletion has started ends with " deleting".
+ * The list of topics on disk: a format line and one line per topic with its name, its number of partitions and its
+ * settings, such as "orders 3 retention.ms=1000". The line of a topic whose deletion has started ends with
+ * " deleting".
  */
 final class TopicFile {
     private static final String FORMAT_LINE = "topics 1\n";
@@ -41,11 +42,9 @@ final class TopicFile {
         }
         for (String line : text.substring(FORMAT_LINE.length()).lines().toList()) {
             boolean deleting = line.endsWith(DELETING);
-            String topic = deleting ? line.substring(0, line.length() - DELETING.length()) : line;
-            int space = topic.indexOf(' ');
             try {
                 (deleting ? content.deleting : content.topics).add(
-                        new Topic(topic.substring(0, space), Integer.parseInt(topic.substring(space + 1))));
+                        parse(deleting ? line.substring(0, line.length() - DELETING.length()) : line));
             } catch (IllegalArgumentException | IndexOutOfBoundsException e) {
                 throw file.damaged("bad line: " + line);
             }
@@ -53,14 +52,34 @@ final class TopicFile {
         return content;
     }
 
+    private static Topic parse(String line) {
+        String[] parts = line.split(" ");
+        TopicSettings settings = TopicSettings.DEFAULT;
+        for (int i = 2; i < parts.length; i++) {
+            int equals = parts[i].indexOf('=');
+            settings = settings.with(parts[i].substring(0, equals), parts[i].substring(equals + 1));
+        }
+        return new Topic(parts[0], Integer.parseInt(parts[1]), settings);
+    }
+
     void save(Collection<Topic> topics, Collection<Topic> deleting) throws IOException {
         StringBuilder text = new StringBuilder(FORMAT_LINE);
         for (Topic topic : topics) {
-            text.append(topic.name()).append(' ').append(topic.partitionCount()).append('\n');
+            text.append(format(topic)).append('\n');
         }
         for (Topic topic : deleting) {
-            text.append(topic.name()).append(' ').append(topic.partitionCount()).append(DELETING).append('\n');
+            text.append(format(topic)).append(DELETING).append('\n');
         }
         file.write(text.toString());
+    }
+
+    private static String format(Topic topic) {
+        StringBuilder line = new StringBuilder(topic.name()).append(' ').append(topic.partitionCount());
+        for (String name : TopicSettings.NAMES) {
+            if (topic.settings().isSet(name)) {
+                line.append(' ').append(name).append('=').append(topic.settings().values().get(name));
+            }
+        }
+        return line.toString();
     }
 }

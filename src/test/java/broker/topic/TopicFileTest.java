@@ -20,6 +20,15 @@ class TopicFileTest {
     Path dir;
 
     @Test
+    void settingsAreKept() throws IOException {
+        TopicSettings settings = TopicSettings.DEFAULT.with("retention.bytes", "5000").with("retention.ms", "-1");
+        List<Topic> topics = List.of(new Topic("a", 1, settings), new Topic("b", 2));
+        List<Topic> deleting = List.of(new Topic("c", 3, settings));
+        new TopicFile(dir).save(topics, deleting);
+        assertEquals(new TopicFile.Content(topics, deleting), new TopicFile(dir).load());
+    }
+
+    @Test
     void missingFileMeansNoTopics() throws IOException {
         assertEquals(NOTHING, new TopicFile(dir).load());
     }

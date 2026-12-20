@@ -8,13 +8,16 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import broker.log.LogSettings;
 import broker.log.PartitionLog;
+import broker.log.Retention;
 import broker.log.TestBatches;
 import java.io.IOException;
 import java.nio.channels.ClosedChannelException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 class PartitionLogsTest {
@@ -78,6 +81,28 @@ class PartitionLogsTest {
             topics.finishDeletion(topic);
             topics.create(new Topic("a", 1));
             assertEquals(0, logs.find("a", 0).endOffset());
+        }
+    }
+
+    @Test
+    @Timeout(20)
+    void topicsCanOverrideTheLimitsForOldMessages() throws Exception {
+        topics.changeSettings("a", settings -> settings.with("retention.bytes", "0"));
+        topics.changeSettings("a-1", settings -> settings.with("retention.bytes", "-1"));
+        topics.create(new Topic("c", 1));
+        try (PartitionLogs logs = PartitionLogs.open(dir, topics, LogSettings.flushAlways(1))) {
+            List<PartitionLog> all = List.of(logs.find("a", 0), logs.find("a-1", 0), logs.find("c", 0));
+            for (PartitionLog log : all) {
+                for (int i = 0; i < 5; i++) {
+                    log.append(TestBatches.batch(1, new byte[39])); // 100 bytes and its own file
+                }
+            }
+            logs.deleteOldMessagesRegularly(new Retention(Retention.UNLIMITED, 250), 5);
+            while (all.get(0).startOffset() < 4 || all.get(2).startOffset() < 2) {
+                Thread.sleep(5);
+            }
+            Thread.sleep(50); // a few more rounds must not delete more
+            assertEquals(List.of(4L, 0L, 2L), all.stream().map(PartitionLog::startOffset).toList());
         }
     }
 

@@ -3,7 +3,7 @@ package broker.topic;
 import java.util.regex.Pattern;
 
 /** A topic with partitions numbered from 0. An instance always has a valid name and partition count. */
-public record Topic(String name, int partitionCount) {
+public record Topic(String name, int partitionCount, TopicSettings settings) {
     /** Five digits at most, so that a directory called name-partition fits in 255 characters. */
     public static final int MAX_PARTITIONS = 10_000;
 
@@ -17,6 +17,10 @@ public record Topic(String name, int partitionCount) {
         if (!isValidPartitionCount(partitionCount)) {
             throw new IllegalArgumentException("Invalid partition count " + partitionCount);
         }
+    }
+
+    public Topic(String name, int partitionCount) {
+        this(name, partitionCount, TopicSettings.DEFAULT);
     }
 
     public static boolean isValidName(String name) {
