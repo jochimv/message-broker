@@ -12,6 +12,10 @@ public final class ByteWriter {
         out.write(value ? 1 : 0);
     }
 
+    public void writeInt8(int value) {
+        out.write(value);
+    }
+
     public void writeInt16(int value) {
         out.write(value >>> 8);
         out.write(value);

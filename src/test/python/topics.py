@@ -6,7 +6,8 @@ Usage: python src/test/python/topics.py   (after `mvn verify`)
 import tempfile
 
 from confluent_kafka import KafkaError, KafkaException
-from confluent_kafka.admin import AdminClient, NewPartitions, NewTopic
+from confluent_kafka.admin import (AdminClient, AlterConfigOpType, ConfigEntry, ConfigResource, NewPartitions,
+                                   NewTopic)
 
 from broker_process import Broker
 
@@ -31,6 +32,26 @@ def add_partitions(address, name, count):
         return None
     except KafkaException as e:
         return e.args[0].code()
+
+
+def change_setting(address, topic, name, value):
+    """Returns None if it worked, or the error code. The value None resets the setting."""
+    client = AdminClient({"bootstrap.servers": address})
+    operation = AlterConfigOpType.DELETE if value is None else AlterConfigOpType.SET
+    resource = ConfigResource(ConfigResource.Type.TOPIC, topic, incremental_configs=[
+        ConfigEntry(name, value, incremental_operation=operation)])
+    try:
+        client.incremental_alter_configs([resource], request_timeout=10)[resource].result()
+        return None
+    except KafkaException as e:
+        return e.args[0].code()
+
+
+def settings(address, topic):
+    client = AdminClient({"bootstrap.servers": address})
+    resource = ConfigResource(ConfigResource.Type.TOPIC, topic)
+    entries = client.describe_configs([resource], request_timeout=10)[resource].result()
+    return {name: entry.value for name, entry in entries.items()}
 
 
 def list_topics(address, name=None):
@@ -62,8 +83,15 @@ def main():
             check(add_partitions(broker.address, "orders", 5), None)
             check(add_partitions(broker.address, "orders", 5), KafkaError.INVALID_PARTITIONS)
             check(add_partitions(broker.address, "missing", 5), KafkaError.UNKNOWN_TOPIC_OR_PART)
-        with Broker(data_dir) as broker:
+            check(settings(broker.address, "orders"), {"retention.ms": "-1", "retention.bytes": "-1"})
+            check(change_setting(broker.address, "orders", "retention.ms", "1000"), None)
+            check(change_setting(broker.address, "orders", "retention.bytes", "2000"), None)
+            check(change_setting(broker.address, "orders", "retention.ms", None), None)
+            check(change_setting(broker.address, "orders", "cleanup.policy", "compact"), KafkaError.INVALID_CONFIG)
+            check(change_setting(broker.address, "x", "retention.ms", "1"), KafkaError.UNKNOWN_TOPIC_OR_PART)
+        with Broker(data_dir, "--retention.ms=5000") as broker:
             check(list_topics(broker.address), {"orders": (None, [0, 1, 2, 3, 4])})
+            check(settings(broker.address, "orders"), {"retention.ms": "5000", "retention.bytes": "2000"})
     print("OK: topics are created, grow, survive a restart and are refused when invalid")
 
 

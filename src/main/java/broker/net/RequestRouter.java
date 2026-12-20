@@ -5,6 +5,7 @@ import broker.group.OffsetStore;
 import broker.handler.ApiVersionsHandler;
 import broker.handler.AppendSignal;
 import broker.handler.BrokerIdentity;
+import broker.handler.ConfigsHandler;
 import broker.handler.CreatePartitionsHandler;
 import broker.handler.CreateTopicsHandler;
 import broker.handler.DeleteTopicsHandler;
@@ -17,6 +18,8 @@ import broker.handler.ListOffsetsHandler;
 import broker.handler.MetadataHandler;
 import broker.handler.ProduceHandler;
 import broker.log.ProducerIds;
+import broker.log.Retention;
+import broker.protocol.AlterConfigsRequest;
 import broker.protocol.ApiKey;
 import broker.protocol.ApiVersionsRequest;
 import broker.protocol.ApiVersionsResponse;
@@ -26,6 +29,7 @@ import broker.protocol.CreatePartitionsRequest;
 import broker.protocol.CreateTopicsRequest;
 import broker.protocol.DeleteGroupsRequest;
 import broker.protocol.DeleteTopicsRequest;
+import broker.protocol.DescribeConfigsRequest;
 import broker.protocol.DescribeGroupsRequest;
 import broker.protocol.FetchRequest;
 import broker.protocol.FindCoordinatorRequest;
@@ -59,10 +63,12 @@ public final class RequestRouter {
     private final DeleteTopicsHandler deleteTopicsHandler;
     private final CreatePartitionsHandler createPartitionsHandler;
     private final InitProducerIdHandler initProducerIdHandler;
+    private final ConfigsHandler configsHandler;
 
     public RequestRouter(BrokerIdentity identity, TopicRegistry topics, PartitionLogs logs, OffsetStore offsets,
-            ProducerIds producerIds) {
+            ProducerIds producerIds, Retention retention) {
         this.initProducerIdHandler = new InitProducerIdHandler(producerIds);
+        this.configsHandler = new ConfigsHandler(topics, retention);
         GroupCoordinator groups = new GroupCoordinator();
         this.groupHandler = new GroupHandler(identity, groups);
         this.groupOffsetsHandler = new GroupOffsetsHandler(topics, groups, offsets);
@@ -183,6 +189,16 @@ public final class RequestRouter {
                 DeleteTopicsRequest request = DeleteTopicsRequest.read(in);
                 in.expectEnd();
                 deleteTopicsHandler.handle(request).write(out);
+            }
+            case DESCRIBE_CONFIGS -> {
+                DescribeConfigsRequest request = DescribeConfigsRequest.read(in, version);
+                in.expectEnd();
+                configsHandler.describe(request).write(out, version);
+            }
+            case INCREMENTAL_ALTER_CONFIGS -> {
+                AlterConfigsRequest request = AlterConfigsRequest.read(in);
+                in.expectEnd();
+                configsHandler.alter(request).write(out);
             }
             case CREATE_PARTITIONS -> {
                 CreatePartitionsRequest request = CreatePartitionsRequest.read(in);

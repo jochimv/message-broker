@@ -41,7 +41,7 @@ public final class Broker implements AutoCloseable {
                     BrokerServer.bind(config.listenHost(), config.listenPort(), config.connectionLimits());
             int advertisedPort = config.advertisedPort() == 0 ? server.port() : config.advertisedPort();
             BrokerIdentity identity = new BrokerIdentity(BROKER_ID, config.advertisedHost(), advertisedPort);
-            server.start(new RequestRouter(identity, topics, logs, offsets, producerIds));
+            server.start(new RequestRouter(identity, topics, logs, offsets, producerIds, config.retention()));
             return new Broker(lock, logs, offsets, server);
         } catch (IOException | RuntimeException e) {
             try (lock; PartitionLogs openLogs = logs; OffsetStore openOffsets = offsets) {

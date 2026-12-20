@@ -92,8 +92,10 @@ to `segment.max.bytes` more than the limits say. A topic can have its own `reten
 | CreateTopics | 2 to 4 |
 | DeleteTopics | 1 to 3 |
 | InitProducerId | 0 to 1 |
+| DescribeConfigs | 1 to 3 |
 | CreatePartitions | 0 to 1 |
 | DeleteGroups | 0 to 1 |
+| IncrementalAlterConfigs | 0 |
 
 ## Limitations
 
