@@ -133,6 +133,10 @@ final class Segment implements AutoCloseable {
         return size;
     }
 
+    long latestTime() {
+        return latestTime;
+    }
+
     Path file() {
         return file;
     }

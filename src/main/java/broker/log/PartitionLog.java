@@ -2,11 +2,14 @@ package broker.log;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.lang.System.Logger;
+import java.lang.System.Logger.Level;
 import java.nio.ByteBuffer;
 import java.nio.channels.ClosedChannelException;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.locks.ReentrantLock;
@@ -20,7 +23,9 @@ public final class PartitionLog implements AutoCloseable {
     /** Leadership never changes on a single server. */
     public static final int LEADER_EPOCH = 0;
 
+    private static final Logger LOG = System.getLogger(PartitionLog.class.getName());
     private static final int MAX_PRODUCERS = 10_000;
+    private static final String START_FILE = "start.meta";
 
     /** An offset and the time of the message there. */
     public record OffsetAndTime(long offset, long time) {
@@ -29,6 +34,11 @@ public final class PartitionLog implements AutoCloseable {
     private final Path directory;
     private final LogSettings settings;
     private final FileOpener opener;
+    /**
+     * Holds the first offset once old messages were deleted. It is written before their files are deleted. So
+     * files that are not needed any more can be told apart from files that got lost.
+     */
+    private final CheckedFile startFile;
     /** By first offset. The last one is the only one that grows. */
     private final ConcurrentSkipListMap<Long, Segment> segments = new ConcurrentSkipListMap<>();
     private final ReentrantLock appendLock = new ReentrantLock();
@@ -42,6 +52,7 @@ public final class PartitionLog implements AutoCloseable {
     private PartitionLog(Path directory, LogSettings settings, FileOpener opener) {
         this.opener = opener;
         this.directory = directory;
+        this.startFile = new CheckedFile(directory.resolve(START_FILE));
         this.settings = settings;
     }
 
@@ -68,16 +79,26 @@ public final class PartitionLog implements AutoCloseable {
 
     private void openSegments() throws IOException {
         Files.createDirectories(directory);
-        List<Path> files;
+        long expectedOffset = readStartOffset();
+        String firstNeeded = Segment.fileName(expectedOffset);
+        List<Path> files = new ArrayList<>();
         try (Stream<Path> entries = Files.list(directory)) {
-            files = entries.filter(Segment::isSegmentFile).sorted().toList();
+            for (Path file : entries.filter(Segment::isSegmentFile).sorted().toList()) {
+                if (file.getFileName().toString().compareTo(firstNeeded) < 0) {
+                    Files.delete(file); // a crash interrupted its deletion
+                } else {
+                    files.add(file);
+                }
+            }
+        }
+        if (files.isEmpty() && expectedOffset > 0) {
+            throw new IOException("Messages are missing: " + directory + " has no file " + firstNeeded);
         }
         if (files.isEmpty()) {
             segments.put(0L, Segment.create(directory, 0, opener));
             Disk.flushDirectory(directory.toAbsolutePath().getParent());
             return;
         }
-        long expectedOffset = 0;
         for (Path file : files) {
             Segment segment = Segment.open(file, opener);
             segments.put(segment.baseOffset(), segment);
@@ -88,6 +109,65 @@ public final class PartitionLog implements AutoCloseable {
             expectedOffset = segment.scan(isLast, producers::add);
         }
         endOffset = expectedOffset;
+    }
+
+    private long readStartOffset() throws IOException {
+        String content = startFile.read();
+        if (content == null) {
+            return 0;
+        }
+        try {
+            return Long.parseLong(content.trim());
+        } catch (NumberFormatException e) {
+            throw startFile.damaged("unknown format");
+        }
+    }
+
+    /**
+     * Deletes the oldest files as far as the limits allow it.
+     *
+     * @param nowMillis the current time
+     * @return the number of files
+     * @throws IOException if the new start could not be saved; nothing is deleted then
+     */
+    public int deleteOldMessages(Retention retention, long nowMillis) throws IOException {
+        appendLock.lock();
+        try {
+            requireUsable();
+            long remainingBytes = segments.values().stream().mapToLong(Segment::size).sum();
+            long newest = segments.lastKey();
+            long newStart = startOffset();
+            for (Segment segment : segments.values()) {
+                remainingBytes -= segment.size();
+                // A negative time means that the producer did not set one.
+                boolean tooOld = segment.latestTime() >= 0
+                        && segment.latestTime() < nowMillis - retention.maxAgeMillis();
+                if (segment.baseOffset() == newest || !tooOld && remainingBytes < retention.maxBytes()) {
+                    newStart = segment.baseOffset();
+                    break;
+                }
+            }
+            if (newStart == startOffset()) {
+                return 0;
+            }
+            startFile.write(newStart + "\n");
+            int count = 0;
+            while (startOffset() < newStart) {
+                Segment segment = segments.pollFirstEntry().getValue();
+                count++;
+                try {
+                    segment.close();
+                    Files.delete(segment.file());
+                } catch (IOException e) {
+                    LOG.log(Level.WARNING, "Cannot delete an old file yet. The next start tries again", e);
+                }
+            }
+            LOG.log(Level.INFO, "Deleted " + count + " old files of " + directory + ". It now starts at offset "
+                    + newStart);
+            return count;
+        } finally {
+            appendLock.unlock();
+        }
     }
 
     public long startOffset() {
@@ -203,9 +283,16 @@ public final class PartitionLog implements AutoCloseable {
     public OffsetAndTime findByTime(long time) throws IOException {
         long end = endOffset;
         for (Segment segment : segments.values()) {
-            RecordBatch batch = segment.findByTime(time, end);
-            if (batch != null) {
-                return new OffsetAndTime(batch.baseOffset(), batch.firstTimestamp());
+            try {
+                RecordBatch batch = segment.findByTime(time, end);
+                if (batch != null) {
+                    return new OffsetAndTime(batch.baseOffset(), batch.firstTimestamp());
+                }
+            } catch (ClosedChannelException e) {
+                if (segment.baseOffset() >= startOffset()) {
+                    throw e;
+                }
+                // This file was just deleted because it is old, so continue with the next one.
             }
         }
         return null;
@@ -219,6 +306,18 @@ public final class PartitionLog implements AutoCloseable {
      * @param atLeastOne whether to return the first batch even if it is over the limit
      */
     public byte[] read(long offset, int maxBytes, boolean atLeastOne) throws IOException, OffsetOutOfRangeException {
+        try {
+            return readFrom(offset, maxBytes, atLeastOne);
+        } catch (ClosedChannelException e) {
+            if (offset < startOffset()) { // these messages were deleted while they were read
+                throw new OffsetOutOfRangeException(offset, startOffset(), endOffset);
+            }
+            throw e;
+        }
+    }
+
+    private byte[] readFrom(long offset, int maxBytes, boolean atLeastOne)
+            throws IOException, OffsetOutOfRangeException {
         long end = endOffset;
         if (offset < startOffset() || offset > end) {
             throw new OffsetOutOfRangeException(offset, startOffset(), end);
@@ -227,7 +326,11 @@ public final class PartitionLog implements AutoCloseable {
         if (offset == end) {
             return result.toByteArray();
         }
-        Segment segment = segments.floorEntry(offset).getValue();
+        var first = segments.floorEntry(offset);
+        if (first == null) { // deleted since the check
+            throw new OffsetOutOfRangeException(offset, startOffset(), end);
+        }
+        Segment segment = first.getValue();
         long position = segment.findPosition(offset);
         while (true) {
             // Looked up first: once a next segment exists, this one is complete and its size is final. The other
@@ -297,7 +400,8 @@ public final class PartitionLog implements AutoCloseable {
         }
         List<Path> files;
         try (Stream<Path> entries = Files.list(directory)) {
-            files = entries.filter(Segment::isSegmentFile).toList();
+            files = entries.filter(file -> Segment.isSegmentFile(file)
+                    || file.getFileName().toString().startsWith(START_FILE)).toList(); // also its temporary file
         }
         for (Path file : files) {
             Files.deleteIfExists(file);

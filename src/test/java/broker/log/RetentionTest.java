@@ -1,0 +1,188 @@
+package broker.log;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class RetentionTest {
+    private static final LogSettings TWO_PER_FILE = LogSettings.flushAlways(250);
+
+    @TempDir
+    Path dir;
+
+    /** Appends batches of one message and 100 bytes, with the offset as the time. */
+    private static void append(PartitionLog log, int count) throws Exception {
+        for (int i = 0; i < count; i++) {
+            log.append(TestBatches.batch(1, new byte[39], log.endOffset()));
+        }
+    }
+
+    private static Retention maxAge(long millis) {
+        return new Retention(millis, Retention.UNLIMITED);
+    }
+
+    private static Retention maxBytes(long bytes) {
+        return new Retention(Retention.UNLIMITED, bytes);
+    }
+
+    @Test
+    void oldFilesAreDeletedByAge() throws Exception {
+        try (PartitionLog log = PartitionLog.open(dir, TWO_PER_FILE)) {
+            append(log, 10);
+            assertEquals(0, log.deleteOldMessages(Retention.FOREVER, Long.MAX_VALUE));
+            assertEquals(0, log.deleteOldMessages(maxAge(100), 101)); // message 1 is exactly 100 old
+            assertEquals(1, log.deleteOldMessages(maxAge(100), 102));
+            assertEquals(2, log.startOffset());
+            assertEquals(3, log.deleteOldMessages(maxAge(100), 100_000));
+            assertEquals(8, log.startOffset()); // the newest file stays
+            assertEquals(10, log.endOffset());
+        }
+    }
+
+    @Test
+    void oldFilesAreDeletedBySize() throws Exception {
+        try (PartitionLog log = PartitionLog.open(dir, TWO_PER_FILE)) {
+            append(log, 9);
+            assertEquals(0, log.deleteOldMessages(maxBytes(701), 0));
+            assertEquals(1, log.deleteOldMessages(maxBytes(700), 0));
+            assertEquals(2, log.startOffset());
+            assertEquals(3, log.deleteOldMessages(maxBytes(0), 0));
+            assertEquals(8, log.startOffset());
+        }
+    }
+
+    @Test
+    void messagesWithoutATimeAreNotOld() throws Exception {
+        try (PartitionLog log = PartitionLog.open(dir, TWO_PER_FILE)) {
+            for (int i = 0; i < 5; i++) {
+                log.append(TestBatches.batch(1, new byte[39], -1));
+            }
+            assertEquals(0, log.deleteOldMessages(maxAge(1), 1000));
+        }
+    }
+
+    @Test
+    void remainingMessagesStayReadableAlsoAfterReopening() throws Exception {
+        try (PartitionLog log = PartitionLog.open(dir, TWO_PER_FILE)) {
+            append(log, 10);
+            log.deleteOldMessages(maxBytes(300), 0);
+            assertStartsAt(log, 6, 10);
+        }
+        try (PartitionLog log = PartitionLog.open(dir, TWO_PER_FILE)) {
+            assertStartsAt(log, 6, 10);
+            append(log, 5);
+            log.deleteOldMessages(maxBytes(101), 0); // the newest file has 100
+            assertStartsAt(log, 12, 15);
+        }
+    }
+
+    private static void assertStartsAt(PartitionLog log, long start, long end) throws Exception {
+        assertEquals(start, log.startOffset());
+        assertEquals(end, log.endOffset());
+        assertThrows(OffsetOutOfRangeException.class, () -> log.read(start - 1, 1000, true));
+        assertEquals((end - start) * 100, log.read(start, 100_000, true).length);
+        assertEquals(start, log.findByTime(0).offset());
+    }
+
+    @Test
+    void crashDuringTheDeletionIsRepaired() throws Exception {
+        Path first = dir.resolve(Segment.fileName(0));
+        Path second = dir.resolve(Segment.fileName(2));
+        try (PartitionLog log = PartitionLog.open(dir, TWO_PER_FILE)) {
+            append(log, 10);
+            byte[] content = Files.readAllBytes(second);
+            log.deleteOldMessages(maxBytes(300), 0);
+            assertFalse(Files.exists(second));
+            Files.write(second, content); // the first file was deleted before the crash and the second was not
+        }
+        try (PartitionLog log = PartitionLog.open(dir, TWO_PER_FILE)) {
+            assertStartsAt(log, 6, 10);
+            assertFalse(Files.exists(first) || Files.exists(second));
+        }
+    }
+
+    @Test
+    void lostFilesAreStillNoticed() throws Exception {
+        try (PartitionLog log = PartitionLog.open(dir, TWO_PER_FILE)) {
+            append(log, 10);
+            log.deleteOldMessages(maxBytes(300), 0);
+        }
+        Files.delete(dir.resolve(Segment.fileName(6)));
+        assertThrows(IOException.class, () -> PartitionLog.open(dir, TWO_PER_FILE));
+        Files.delete(dir.resolve(Segment.fileName(8)));
+        assertThrows(IOException.class, () -> PartitionLog.open(dir, TWO_PER_FILE));
+    }
+
+    @Test
+    void nothingIsDeletedIfTheNewStartCannotBeSaved() throws Exception {
+        try (PartitionLog log = PartitionLog.open(dir, TWO_PER_FILE)) {
+            append(log, 10);
+            Path obstacle = Files.createDirectory(dir.resolve("start.meta.tmp"));
+            assertThrows(IOException.class, () -> log.deleteOldMessages(maxBytes(300), 0));
+            assertEquals(1000, log.read(0, 100_000, true).length);
+            Files.delete(obstacle);
+            assertEquals(3, log.deleteOldMessages(maxBytes(300), 0));
+        }
+    }
+
+    @Test
+    void aLogWithDeletedMessagesCanBeDeletedItself() throws Exception {
+        try (PartitionLog log = PartitionLog.open(dir.resolve("log"), TWO_PER_FILE)) {
+            append(log, 10);
+            log.deleteOldMessages(maxBytes(300), 0);
+        }
+        PartitionLog.delete(dir.resolve("log"));
+        assertFalse(Files.exists(dir.resolve("log")));
+    }
+
+    @Test
+    void readersOnlyEverSeeTheRightMessagesOrThatTheyAreGone() throws Exception {
+        AtomicBoolean done = new AtomicBoolean();
+        try (PartitionLog log = PartitionLog.open(dir, TWO_PER_FILE);
+                ExecutorService executor = Executors.newFixedThreadPool(3)) {
+            List<Future<Void>> readers = new ArrayList<>();
+            for (int r = 0; r < 3; r++) {
+                readers.add(executor.submit(() -> {
+                    while (!done.get()) {
+                        long next = log.startOffset();
+                        try {
+                            log.findByTime(next);
+                            ByteBuffer data = ByteBuffer.wrap(log.read(next, 1000, true));
+                            for (int at = 0; at < data.limit(); at += 100) {
+                                assertEquals(next++, data.getLong(at));
+                            }
+                        } catch (OffsetOutOfRangeException e) {
+                            assertTrue(next < log.startOffset(), e.getMessage());
+                        }
+                    }
+                    return null;
+                }));
+            }
+            try {
+                for (int i = 0; i < 1500; i++) {
+                    append(log, 1);
+                    log.deleteOldMessages(maxBytes(200), 0);
+                }
+            } finally {
+                done.set(true);
+            }
+            for (Future<Void> reader : readers) {
+                reader.get();
+            }
+        }
+    }
+}
