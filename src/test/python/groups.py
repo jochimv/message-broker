@@ -6,7 +6,7 @@ Usage: python src/test/python/groups.py   (after `mvn verify`)
 import tempfile
 import time
 
-from confluent_kafka import Consumer, ConsumerGroupState, KafkaError, Producer, TopicPartition
+from confluent_kafka import OFFSET_INVALID, Consumer, ConsumerGroupState, KafkaError, Producer, TopicPartition
 from confluent_kafka.admin import AdminClient
 
 from broker_process import Broker
@@ -141,6 +141,11 @@ def check_groups_are_shown(address):
     check_equal({p.partition for p in shown.members[0].assignment.topic_partitions}, set(range(PARTITIONS)),
                 "partitions of the member")
     member.close()
+    admin.delete_consumer_groups(["another group"], request_timeout=10)["another group"].result()
+    if "another group" in {g.group_id for g in admin.list_consumer_groups(request_timeout=10).result().valid}:
+        raise AssertionError("a deleted group is still there")
+    check_equal(committed(address, "another group", "continue"), {p: OFFSET_INVALID for p in range(PARTITIONS)},
+                "offsets of a deleted group")
 
 
 def committed(address, group, topic):

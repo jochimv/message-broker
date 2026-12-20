@@ -136,6 +136,24 @@ public final class OffsetStore implements AutoCloseable {
         }
     }
 
+    /** Forgets all offsets of the group, and returns after that is on disk. */
+    public void deleteGroup(String group) throws IOException {
+        lock.lock();
+        try {
+            requireUsable();
+            if (groups.remove(group) != null) {
+                try {
+                    compact();
+                } catch (IOException e) {
+                    failed = true;
+                    throw e;
+                }
+            }
+        } finally {
+            lock.unlock();
+        }
+    }
+
     private void requireUsable() throws IOException {
         if (failed) {
             throw new IOException("An earlier write to " + file + " failed. Restart the broker to use it again");

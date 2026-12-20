@@ -43,6 +43,13 @@ class GroupCodecTest {
     }
 
     @Test
+    void deleteGroups() {
+        assertEquals(new DeleteGroupsRequest(List.of("g")), read("00000001 " + GROUP, DeleteGroupsRequest::read));
+        assertBytes(THROTTLE + "00000001 " + GROUP + "0044", new DeleteGroupsResponse(
+                List.of(new DeleteGroupsResponse.GroupResult("g", ErrorCode.NON_EMPTY_GROUP)))::write);
+    }
+
+    @Test
     void describeGroups() {
         DescribeGroupsResponse response = new DescribeGroupsResponse(List.of(new DescribeGroupsResponse.DescribedGroup(
                 "g", "S", "c", "r", List.of(new DescribeGroupsResponse.Member("m", "i", new byte[] {1}, new byte[] {2, 3})))));

@@ -305,6 +305,21 @@ public final class Group {
         }
     }
 
+    /** Runs the action if the group has no members. Nobody can join or commit meanwhile. */
+    public ErrorCode ifEmpty(CommitAction action) throws IOException {
+        lock.lock();
+        try {
+            removeExpired(System.nanoTime());
+            if (!members.isEmpty()) {
+                return ErrorCode.NON_EMPTY_GROUP;
+            }
+            action.run();
+            return ErrorCode.NONE;
+        } finally {
+            lock.unlock();
+        }
+    }
+
     public Description describe() {
         lock.lock();
         try {

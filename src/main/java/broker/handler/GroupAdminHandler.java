@@ -3,19 +3,27 @@ package broker.handler;
 import broker.group.Group;
 import broker.group.GroupCoordinator;
 import broker.group.OffsetStore;
+import broker.protocol.DeleteGroupsRequest;
+import broker.protocol.DeleteGroupsResponse;
+import broker.protocol.DeleteGroupsResponse.GroupResult;
 import broker.protocol.DescribeGroupsRequest;
 import broker.protocol.DescribeGroupsResponse;
 import broker.protocol.DescribeGroupsResponse.DescribedGroup;
 import broker.protocol.DescribeGroupsResponse.Member;
+import broker.protocol.ErrorCode;
 import broker.protocol.ListGroupsResponse;
 import broker.protocol.ListGroupsResponse.ListedGroup;
+import java.io.IOException;
+import java.lang.System.Logger;
+import java.lang.System.Logger.Level;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 
-/** Shows the consumer groups. A group exists while it has members or committed offsets. */
+/** Shows and deletes consumer groups. A group exists while it has members or committed offsets. */
 public final class GroupAdminHandler {
+    private static final Logger LOG = System.getLogger(GroupAdminHandler.class.getName());
     private static final String NOT_FOUND = "Dead"; // what clients expect for a group that does not exist
 
     private final GroupCoordinator groups;
@@ -50,6 +58,28 @@ public final class GroupAdminHandler {
                                     member.assignment()))
                             .toList());
         }).toList());
+    }
+
+    /** Only groups without members can be deleted. */
+    public DeleteGroupsResponse delete(DeleteGroupsRequest request) {
+        return new DeleteGroupsResponse(request.groups().stream()
+                .map(id -> new GroupResult(id, delete(id)))
+                .toList());
+    }
+
+    private ErrorCode delete(String id) {
+        if (!describe(id).members().isEmpty()) {
+            return ErrorCode.NON_EMPTY_GROUP;
+        }
+        if (offsets.findAll(id).isEmpty()) {
+            return ErrorCode.GROUP_ID_NOT_FOUND;
+        }
+        try {
+            return groups.findOrCreate(id).ifEmpty(() -> offsets.deleteGroup(id));
+        } catch (IOException e) {
+            LOG.log(Level.ERROR, "Cannot delete group " + id, e);
+            return ErrorCode.STORAGE_ERROR;
+        }
     }
 
     private Group.Description describe(String id) {

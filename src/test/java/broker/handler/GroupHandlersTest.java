@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import broker.group.GroupCoordinator;
 import broker.group.OffsetStore;
+import broker.protocol.DeleteGroupsRequest;
 import broker.protocol.DescribeGroupsRequest;
 import broker.protocol.DescribeGroupsResponse.DescribedGroup;
 import broker.protocol.ErrorCode;
@@ -93,6 +94,25 @@ class GroupHandlersTest {
         groups.leave(new LeaveGroupRequest("g", member));
         assertEquals("Dead", describe("g").state());
         assertEquals(List.of(new ListedGroup("offsets-only", "")), admin.list().groups());
+    }
+
+    @Test
+    void onlyGroupsWithoutMembersAreDeleted() throws IOException {
+        commit("g", -1, "", new PartitionCommit(0, 5, null));
+        String member = join("g", 6000, null).memberId();
+        assertEquals(ErrorCode.NON_EMPTY_GROUP, delete("g"));
+        groups.leave(new LeaveGroupRequest("g", member));
+        assertEquals(ErrorCode.NONE, delete("g"));
+        assertEquals(ErrorCode.GROUP_ID_NOT_FOUND, delete("g"));
+        assertEquals(ErrorCode.GROUP_ID_NOT_FOUND, delete("missing"));
+        assertEquals(List.of(), admin.list().groups());
+        store.close();
+        store = OffsetStore.open(dir);
+        assertEquals(Map.of(), store.findAll("g"));
+    }
+
+    private ErrorCode delete(String group) {
+        return admin.delete(new DeleteGroupsRequest(List.of(group))).groups().get(0).error();
     }
 
     private DescribedGroup describe(String group) {

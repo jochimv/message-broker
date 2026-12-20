@@ -22,6 +22,7 @@ import broker.protocol.ApiVersionsResponse;
 import broker.protocol.ByteReader;
 import broker.protocol.ByteWriter;
 import broker.protocol.CreateTopicsRequest;
+import broker.protocol.DeleteGroupsRequest;
 import broker.protocol.DeleteTopicsRequest;
 import broker.protocol.DescribeGroupsRequest;
 import broker.protocol.FetchRequest;
@@ -183,6 +184,11 @@ public final class RequestRouter {
                 InitProducerIdRequest request = InitProducerIdRequest.read(in);
                 in.expectEnd();
                 initProducerIdHandler.handle(request).write(out);
+            }
+            case DELETE_GROUPS -> {
+                DeleteGroupsRequest request = DeleteGroupsRequest.read(in);
+                in.expectEnd();
+                groupAdminHandler.delete(request).write(out);
             }
             case API_VERSIONS -> {
                 ApiVersionsRequest request = ApiVersionsRequest.read(in, version);

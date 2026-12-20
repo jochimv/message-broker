@@ -83,6 +83,7 @@ the file.
 | CreateTopics | 2 to 4 |
 | DeleteTopics | 1 to 3 |
 | InitProducerId | 0 to 1 |
+| DeleteGroups | 0 to 1 |
 
 ## Limitations
 
