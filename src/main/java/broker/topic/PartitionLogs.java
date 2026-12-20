@@ -13,6 +13,8 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BiConsumer;
 
@@ -22,6 +24,9 @@ import java.util.function.BiConsumer;
  */
 public final class PartitionLogs implements AutoCloseable {
     private static final Logger LOG = System.getLogger(PartitionLogs.class.getName());
+
+    /** More would mostly wait for the disk. */
+    private static final int MAX_OPENING_THREADS = 8;
 
     private record Key(String topic, int partition) {
     }
@@ -43,23 +48,37 @@ public final class PartitionLogs implements AutoCloseable {
     /** Opens the existing logs. A damaged one is reported and stays unavailable; the others keep working. */
     public static PartitionLogs open(Path dataDir, TopicRegistry topics, LogSettings settings) {
         PartitionLogs logs = new PartitionLogs(dataDir, topics, settings);
-        for (Topic topic : topics.all()) {
-            for (int partition = 0; partition < topic.partitionCount(); partition++) {
-                Key key = new Key(topic.name(), partition);
-                if (Files.exists(logs.directory(key))) {
-                    try {
-                        logs.openLog(key);
-                    } catch (IOException e) {
-                        LOG.log(Level.ERROR, "Partition {0}-{1} is unavailable: {2}", key.topic,
-                                String.valueOf(key.partition), e.getMessage());
+        // Opening a log checks all its messages, so several are opened at the same time.
+        int threads = Math.clamp(Runtime.getRuntime().availableProcessors(), 1, MAX_OPENING_THREADS);
+        try (ExecutorService executor = Executors.newFixedThreadPool(threads)) {
+            for (Topic topic : topics.all()) {
+                for (int partition = 0; partition < topic.partitionCount(); partition++) {
+                    Key key = new Key(topic.name(), partition);
+                    if (Files.exists(logs.directory(key))) {
+                        executor.execute(() -> logs.openExisting(key));
                     }
                 }
             }
-        }
+        } // waits until all are open
         if (!settings.flushesEveryAppend()) {
             logs.runRegularly("flusher", settings.flushIntervalMillis(), PartitionLogs::flush);
         }
         return logs;
+    }
+
+    /** Only for the start, when nobody else uses the logs yet. */
+    private void openExisting(Key key) {
+        try {
+            open.put(key, PartitionLog.open(directory(key), settings));
+        } catch (IOException | RuntimeException e) {
+            LOG.log(Level.ERROR, "Partition {0}-{1} is unavailable: {2}", key.topic, String.valueOf(key.partition), e);
+            openLock.lock();
+            try {
+                refused.put(key, String.valueOf(e.getMessage()));
+            } finally {
+                openLock.unlock();
+            }
+        }
     }
 
     /**
