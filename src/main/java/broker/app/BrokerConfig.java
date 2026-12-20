@@ -2,6 +2,7 @@ package broker.app;
 
 import broker.log.LogSettings;
 import broker.log.Retention;
+import broker.net.ConnectionLimits;
 import java.io.IOException;
 import java.io.Reader;
 import java.nio.file.Files;
@@ -17,10 +18,13 @@ import java.util.Set;
  * @param retentionCheckMillis how often old messages are deleted
  */
 public record BrokerConfig(String listenHost, int listenPort, String advertisedHost, int advertisedPort,
-        Path dataDir, LogSettings logSettings, Retention retention, int retentionCheckMillis, int maxRequestBytes) {
+        Path dataDir, LogSettings logSettings, Retention retention, int retentionCheckMillis,
+        ConnectionLimits connectionLimits) {
     private static final String LISTEN_HOST = "listen.host";
     private static final String LISTEN_PORT = "listen.port";
     private static final String MAX_REQUEST_BYTES = "request.max.bytes";
+    private static final String MAX_CONNECTIONS = "connections.max";
+    private static final String MAX_IDLE = "connections.max.idle.ms";
     private static final String ADVERTISED_HOST = "advertised.host";
     private static final String ADVERTISED_PORT = "advertised.port";
     private static final String DATA_DIR = "data.dir";
@@ -32,7 +36,7 @@ public record BrokerConfig(String listenHost, int listenPort, String advertisedH
     private static final String RETENTION_CHECK = "retention.check.interval.ms";
     private static final Set<String> NAMES = Set.of(LISTEN_HOST, LISTEN_PORT, ADVERTISED_HOST, ADVERTISED_PORT,
             DATA_DIR, MAX_SEGMENT_BYTES, FLUSH, FLUSH_INTERVAL, RETENTION_AGE, RETENTION_BYTES, RETENTION_CHECK,
-            MAX_REQUEST_BYTES);
+            MAX_REQUEST_BYTES, MAX_CONNECTIONS, MAX_IDLE);
     private static final String CONFIG_ARGUMENT = "config";
 
     /** @throws IllegalArgumentException if a setting is unknown or has an invalid value */
@@ -77,7 +81,10 @@ public record BrokerConfig(String listenHost, int listenPort, String advertisedH
                         flushInterval(settings)),
                 new Retention(limitSetting(settings, RETENTION_AGE), limitSetting(settings, RETENTION_BYTES)),
                 intSetting(settings, RETENTION_CHECK, 60_000, 1, Integer.MAX_VALUE),
-                intSetting(settings, MAX_REQUEST_BYTES, 100 * 1024 * 1024, 1, Integer.MAX_VALUE));
+                new ConnectionLimits(
+                        intSetting(settings, MAX_REQUEST_BYTES, 100 * 1024 * 1024, 1, Integer.MAX_VALUE),
+                        intSetting(settings, MAX_CONNECTIONS, 10_000, 1, Integer.MAX_VALUE),
+                        intSetting(settings, MAX_IDLE, 10 * 60 * 1000, 1, Integer.MAX_VALUE)));
     }
 
     /** Returns 0 for flush=always, which is the default. */

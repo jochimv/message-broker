@@ -64,6 +64,8 @@ the file.
 | `retention.bytes` | keep forever | Delete the oldest messages of a partition that has more than this |
 | `retention.check.interval.ms` | `60000` | How often old messages are deleted |
 | `request.max.bytes` | `104857600` | Larger requests close the connection |
+| `connections.max` | `10000` | Further clients are turned away |
+| `connections.max.idle.ms` | `600000` | Close a connection when its client sends nothing for this long |
 
 Old messages are deleted in whole files, and the newest file of a partition always stays. So a partition can keep up
 to `segment.max.bytes` more than the limits say.
@@ -103,7 +105,7 @@ to `segment.max.bytes` more than the limits say.
 - Looking up an offset by time finds the right batch, not the exact message in it, so a reader can get a few older
   messages first.
 - There is no encryption and no authentication. Do not make the broker reachable from the internet.
-- Idle connections are never closed, and their number is not limited.
+- Many large requests at the same time can use up the memory.
 - Starting reads and checks every stored message, so it takes longer the more data there is.
 - If a message in an older file is damaged, that partition stays unavailable. The log says which file it is.
 - Development and testing happened on Windows so far, although Linux is the intended platform.

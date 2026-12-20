@@ -38,7 +38,7 @@ public final class Broker implements AutoCloseable {
             ProducerIds producerIds = ProducerIds.open(config.dataDir());
             // Bound before the rest, because the advertised port may be the one chosen by the system.
             BrokerServer server =
-                    BrokerServer.bind(config.listenHost(), config.listenPort(), config.maxRequestBytes());
+                    BrokerServer.bind(config.listenHost(), config.listenPort(), config.connectionLimits());
             int advertisedPort = config.advertisedPort() == 0 ? server.port() : config.advertisedPort();
             BrokerIdentity identity = new BrokerIdentity(BROKER_ID, config.advertisedHost(), advertisedPort);
             server.start(new RequestRouter(identity, topics, logs, offsets, producerIds));

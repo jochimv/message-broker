@@ -29,7 +29,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 /** Talks to a running server over real sockets. */
 @Timeout(30)
 class BrokerServerTest {
-    private static final int MAX_REQUEST_BYTES = 1000;
+    private static final int MAX_CONNECTIONS = 200;
+    private static final int IDLE_MILLIS = 1500;
+    private static final ConnectionLimits LIMITS = new ConnectionLimits(1000, MAX_CONNECTIONS, IDLE_MILLIS);
     /** The supported list: entry count, then key, minimum and maximum version of each entry. */
     private static final String APIS = ("00000012 0000 0003 0008 0001 0004 000b 0002 0001 0005 0003 0001 0008 "
             + "0008 0002 0006 0009 0001 0005 000a 0000 0002 000b 0000 0004 "
@@ -43,7 +45,7 @@ class BrokerServerTest {
 
     @BeforeEach
     void startServer() throws IOException {
-        server = BrokerServer.bind("127.0.0.1", 0, MAX_REQUEST_BYTES);
+        server = BrokerServer.bind("127.0.0.1", 0, LIMITS);
         TopicRegistry topics = TopicRegistry.open(dir);
         server.start(new RequestRouter(new BrokerIdentity(0, "localhost", server.port()), topics,
                 PartitionLogs.open(dir, topics, LogSettings.flushAlways(1_000_000)), OffsetStore.open(dir),
@@ -130,7 +132,7 @@ class BrokerServerTest {
     @Test
     void manyClientsCanConnectBeforeTheServerAcceptsThem() throws IOException {
         List<Socket> clients = new ArrayList<>();
-        try (BrokerServer notStarted = BrokerServer.bind("127.0.0.1", 0, MAX_REQUEST_BYTES)) {
+        try (BrokerServer notStarted = BrokerServer.bind("127.0.0.1", 0, LIMITS)) {
             for (int i = 0; i < 150; i++) {
                 clients.add(new Socket("127.0.0.1", notStarted.port()));
             }
@@ -138,6 +140,48 @@ class BrokerServerTest {
             for (Socket client : clients) {
                 client.close();
             }
+        }
+    }
+
+    @Test
+    void tooManyConnectionsAreRefusedUntilOthersClose() throws Exception {
+        List<Socket> clients = new ArrayList<>();
+        try {
+            for (int i = 0; i < MAX_CONNECTIONS; i++) {
+                clients.add(connect());
+            }
+            try (Socket refused = connect()) {
+                assertClosedWithoutAnswer(refused);
+            }
+            clients.get(0).getOutputStream().write(request(7));
+            assertAnswered(clients.get(0), 7);
+        } finally {
+            for (Socket client : clients) {
+                client.close();
+            }
+        }
+        while (true) { // the server needs a moment to notice; the class timeout ends this if it never does
+            try (Socket socket = connect()) {
+                socket.getOutputStream().write(request(8));
+                assertAnswered(socket, 8);
+                return;
+            } catch (IOException e) {
+                Thread.sleep(20);
+            }
+        }
+    }
+
+    @Test
+    void idleConnectionsAreClosedButActiveOnesStay() throws Exception {
+        try (Socket idle = connect(); Socket active = connect()) {
+            long end = System.nanoTime() + 2 * IDLE_MILLIS * 1_000_000L;
+            for (int i = 0; System.nanoTime() < end; i++) {
+                active.getOutputStream().write(request(i));
+                assertAnswered(active, i);
+                Thread.sleep(50);
+            }
+            idle.setSoTimeout(1); // already closed by now
+            assertClosedWithoutAnswer(idle);
         }
     }
 

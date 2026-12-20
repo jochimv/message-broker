@@ -21,16 +21,16 @@ public final class BrokerServer implements AutoCloseable {
     private static final int WAITING_CONNECTIONS = 1000;
 
     private final ServerSocket listener;
-    private final int maxRequestBytes;
+    private final ConnectionLimits limits;
     private final Set<Socket> connections = ConcurrentHashMap.newKeySet();
 
-    private BrokerServer(ServerSocket listener, int maxRequestBytes) {
+    private BrokerServer(ServerSocket listener, ConnectionLimits limits) {
         this.listener = listener;
-        this.maxRequestBytes = maxRequestBytes;
+        this.limits = limits;
     }
 
     /** Reserves the address. Clients wait until {@link #start}. Port 0 picks a free port, see {@link #port()}. */
-    public static BrokerServer bind(String host, int port, int maxRequestBytes) throws IOException {
+    public static BrokerServer bind(String host, int port, ConnectionLimits limits) throws IOException {
         InetSocketAddress address = new InetSocketAddress(host, port);
         if (address.isUnresolved()) {
             throw new IOException("Cannot resolve listen host " + host);
@@ -42,7 +42,7 @@ public final class BrokerServer implements AutoCloseable {
             listener.close();
             throw new IOException("Cannot listen on " + host + ":" + port + ": " + e.getMessage(), e);
         }
-        return new BrokerServer(listener, maxRequestBytes);
+        return new BrokerServer(listener, limits);
     }
 
     /** Starts answering requests. */
@@ -68,6 +68,12 @@ public final class BrokerServer implements AutoCloseable {
         while (!listener.isClosed()) {
             try {
                 Socket socket = listener.accept();
+                if (connections.size() >= limits.maxConnections()) {
+                    LOG.log(Level.WARNING, "Refusing {0}: there are already {1} connections",
+                            socket.getRemoteSocketAddress(), String.valueOf(limits.maxConnections()));
+                    closeQuietly(socket);
+                    continue;
+                }
                 connections.add(socket);
                 if (listener.isClosed()) { // close() may have missed this one
                     closeQuietly(socket);
@@ -87,7 +93,9 @@ public final class BrokerServer implements AutoCloseable {
         String peer = String.valueOf(socket.getRemoteSocketAddress());
         try (socket) {
             socket.setTcpNoDelay(true);
-            FrameReader frames = new FrameReader(new BufferedInputStream(socket.getInputStream()), maxRequestBytes);
+            socket.setSoTimeout(limits.idleMillis()); // only limits reading, not the time a request takes
+            FrameReader frames =
+                    new FrameReader(new BufferedInputStream(socket.getInputStream()), limits.maxRequestBytes());
             DataOutputStream out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream()));
             byte[] request;
             while ((request = frames.readFrame()) != null) {
