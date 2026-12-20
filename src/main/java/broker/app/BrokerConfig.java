@@ -1,6 +1,7 @@
 package broker.app;
 
 import broker.log.LogSettings;
+import broker.log.Retention;
 import java.io.IOException;
 import java.io.Reader;
 import java.nio.file.Files;
@@ -13,9 +14,10 @@ import java.util.Set;
  *
  * @param advertisedHost the host that clients are told to connect to
  * @param advertisedPort the port that clients are told to connect to, or 0 for the port it listens on
+ * @param retentionCheckMillis how often old messages are deleted
  */
 public record BrokerConfig(String listenHost, int listenPort, String advertisedHost, int advertisedPort,
-        Path dataDir, LogSettings logSettings, int maxRequestBytes) {
+        Path dataDir, LogSettings logSettings, Retention retention, int retentionCheckMillis, int maxRequestBytes) {
     private static final String LISTEN_HOST = "listen.host";
     private static final String LISTEN_PORT = "listen.port";
     private static final String MAX_REQUEST_BYTES = "request.max.bytes";
@@ -25,8 +27,12 @@ public record BrokerConfig(String listenHost, int listenPort, String advertisedH
     private static final String FLUSH = "flush";
     private static final String FLUSH_INTERVAL = "flush.interval.ms";
     private static final String MAX_SEGMENT_BYTES = "segment.max.bytes";
+    private static final String RETENTION_AGE = "retention.ms";
+    private static final String RETENTION_BYTES = "retention.bytes";
+    private static final String RETENTION_CHECK = "retention.check.interval.ms";
     private static final Set<String> NAMES = Set.of(LISTEN_HOST, LISTEN_PORT, ADVERTISED_HOST, ADVERTISED_PORT,
-            DATA_DIR, MAX_SEGMENT_BYTES, FLUSH, FLUSH_INTERVAL, MAX_REQUEST_BYTES);
+            DATA_DIR, MAX_SEGMENT_BYTES, FLUSH, FLUSH_INTERVAL, RETENTION_AGE, RETENTION_BYTES, RETENTION_CHECK,
+            MAX_REQUEST_BYTES);
     private static final String CONFIG_ARGUMENT = "config";
 
     /** @throws IllegalArgumentException if a setting is unknown or has an invalid value */
@@ -69,6 +75,8 @@ public record BrokerConfig(String listenHost, int listenPort, String advertisedH
                 new LogSettings(
                         intSetting(settings, MAX_SEGMENT_BYTES, 128 * 1024 * 1024, 1, Integer.MAX_VALUE),
                         flushInterval(settings)),
+                new Retention(limitSetting(settings, RETENTION_AGE), limitSetting(settings, RETENTION_BYTES)),
+                intSetting(settings, RETENTION_CHECK, 60_000, 1, Integer.MAX_VALUE),
                 intSetting(settings, MAX_REQUEST_BYTES, 100 * 1024 * 1024, 1, Integer.MAX_VALUE));
     }
 
@@ -83,13 +91,22 @@ public record BrokerConfig(String listenHost, int listenPort, String advertisedH
         };
     }
 
+    /** Unlimited unless it is set. */
+    private static long limitSetting(Properties settings, String name) {
+        return longSetting(settings, name, Retention.UNLIMITED, 1, Long.MAX_VALUE);
+    }
+
     private static int intSetting(Properties settings, String name, int defaultValue, int min, int max) {
+        return (int) longSetting(settings, name, defaultValue, min, max);
+    }
+
+    private static long longSetting(Properties settings, String name, long defaultValue, long min, long max) {
         String text = settings.getProperty(name);
         if (text == null) {
             return defaultValue;
         }
         try {
-            int value = Integer.parseInt(text.trim());
+            long value = Long.parseLong(text.trim());
             if (value >= min && value <= max) {
                 return value;
             }

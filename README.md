@@ -60,7 +60,13 @@ the file.
 | `segment.max.bytes` | `134217728` | A partition starts a new file when the current one would grow over this size |
 | `flush` | `always` | `always` flushes messages to disk before confirming them. `interval` flushes in the background, which is faster, but **a power loss can lose confirmed messages** |
 | `flush.interval.ms` | `1000` | How often `flush=interval` flushes |
+| `retention.ms` | keep forever | Delete messages older than this |
+| `retention.bytes` | keep forever | Delete the oldest messages of a partition that has more than this |
+| `retention.check.interval.ms` | `60000` | How often old messages are deleted |
 | `request.max.bytes` | `104857600` | Larger requests close the connection |
+
+Old messages are deleted in whole files, and the newest file of a partition always stays. So a partition can keep up
+to `segment.max.bytes` more than the limits say.
 
 ## Supported requests
 
@@ -91,7 +97,8 @@ the file.
 - Consumer groups have no fixed members (`group.instance.id`).
 - There are no transactions. A producer that retries after a lost connection can store a message twice, unless it
   numbers its messages (`enable.idempotence`).
-- Topics cannot be changed, and messages are only removed with their topic, so the disk fills up eventually.
+- Topics cannot be changed. All topics have the same limits for old messages, and by default there are none, so the
+  disk fills up eventually.
 - Topic settings are refused.
 - Looking up an offset by time finds the right batch, not the exact message in it, so a reader can get a few older
   messages first.
@@ -115,6 +122,7 @@ python src/test/python/topics.py               # creates topics, also across a r
 python src/test/python/delete.py               # deletes topics in use, and kills the broker meanwhile
 python src/test/python/messages.py             # 100,000 messages with each compression type
 python src/test/python/concurrent_clients.py   # several producers and readers at the same time
+python src/test/python/retention.py            # deletes old messages, and kills the broker meanwhile
 python src/test/python/groups.py               # consumer groups
 python src/test/python/times.py                # finds messages by time
 python src/test/python/crash.py 200            # kills the broker 200 times and checks the data

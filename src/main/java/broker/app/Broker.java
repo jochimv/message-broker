@@ -33,6 +33,7 @@ public final class Broker implements AutoCloseable {
         try {
             TopicRegistry topics = TopicRegistry.open(config.dataDir());
             logs = PartitionLogs.open(config.dataDir(), topics, config.logSettings());
+            logs.deleteOldMessagesRegularly(config.retention(), config.retentionCheckMillis());
             offsets = OffsetStore.open(config.dataDir());
             ProducerIds producerIds = ProducerIds.open(config.dataDir());
             // Bound before the rest, because the advertised port may be the one chosen by the system.

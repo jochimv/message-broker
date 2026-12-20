@@ -3,6 +3,7 @@ package broker.topic;
 import broker.log.Disk;
 import broker.log.LogSettings;
 import broker.log.PartitionLog;
+import broker.log.Retention;
 import java.io.IOException;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
@@ -13,6 +14,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.BiConsumer;
 
 /**
  * Finds the log of a partition. Existing logs are opened at startup, so damage is reported right away. The log
@@ -55,15 +57,37 @@ public final class PartitionLogs implements AutoCloseable {
             }
         }
         if (!settings.flushesEveryAppend()) {
-            Thread.ofPlatform().daemon().name("flusher").start(logs::flushRegularly);
+            logs.runRegularly("flusher", settings.flushIntervalMillis(), PartitionLogs::flush);
         }
         return logs;
     }
 
-    private void flushRegularly() {
+    /** Deletes old messages in the background from now on. */
+    public void deleteOldMessagesRegularly(Retention retention, long intervalMillis) {
+        if (!retention.equals(Retention.FOREVER)) {
+            runRegularly("cleaner", intervalMillis, (key, log) -> deleteOldMessages(key, log, retention));
+        }
+    }
+
+    private static void deleteOldMessages(Key key, PartitionLog log, Retention retention) {
+        try {
+            log.deleteOldMessages(retention, System.currentTimeMillis());
+        } catch (ClosedChannelException e) {
+            LOG.log(Level.DEBUG, "Closed while deleting old messages");
+        } catch (IOException e) {
+            LOG.log(Level.ERROR, "Cannot delete old messages of {0}-{1}: {2}", key.topic,
+                    String.valueOf(key.partition), e.getMessage());
+        }
+    }
+
+    private void runRegularly(String name, long intervalMillis, BiConsumer<Key, PartitionLog> task) {
+        Thread.ofPlatform().daemon().name(name).start(() -> runUntilClosed(intervalMillis, task));
+    }
+
+    private void runUntilClosed(long intervalMillis, BiConsumer<Key, PartitionLog> task) {
         try {
             while (true) {
-                Thread.sleep(settings.flushIntervalMillis());
+                Thread.sleep(intervalMillis);
                 openLock.lock();
                 try {
                     if (closed) {
@@ -72,7 +96,7 @@ public final class PartitionLogs implements AutoCloseable {
                 } finally {
                     openLock.unlock();
                 }
-                open.forEach(PartitionLogs::flush);
+                open.forEach(task);
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
