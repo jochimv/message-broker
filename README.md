@@ -91,6 +91,7 @@ to `segment.max.bytes` more than the limits say.
 | CreateTopics | 2 to 4 |
 | DeleteTopics | 1 to 3 |
 | InitProducerId | 0 to 1 |
+| CreatePartitions | 0 to 1 |
 | DeleteGroups | 0 to 1 |
 
 ## Limitations
@@ -99,8 +100,7 @@ to `segment.max.bytes` more than the limits say.
 - Consumer groups have no fixed members (`group.instance.id`).
 - There are no transactions. A producer that retries after a lost connection can store a message twice, unless it
   numbers its messages (`enable.idempotence`).
-- Topics cannot be changed. All topics have the same limits for old messages, and by default there are none, so the
-  disk fills up eventually.
+- All topics have the same limits for old messages, and by default there are none, so the disk fills up eventually.
 - Topic settings are refused.
 - Looking up an offset by time finds the right batch, not the exact message in it, so a reader can get a few older
   messages first.

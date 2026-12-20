@@ -5,6 +5,7 @@ import broker.group.OffsetStore;
 import broker.handler.ApiVersionsHandler;
 import broker.handler.AppendSignal;
 import broker.handler.BrokerIdentity;
+import broker.handler.CreatePartitionsHandler;
 import broker.handler.CreateTopicsHandler;
 import broker.handler.DeleteTopicsHandler;
 import broker.handler.FetchHandler;
@@ -21,6 +22,7 @@ import broker.protocol.ApiVersionsRequest;
 import broker.protocol.ApiVersionsResponse;
 import broker.protocol.ByteReader;
 import broker.protocol.ByteWriter;
+import broker.protocol.CreatePartitionsRequest;
 import broker.protocol.CreateTopicsRequest;
 import broker.protocol.DeleteGroupsRequest;
 import broker.protocol.DeleteTopicsRequest;
@@ -55,6 +57,7 @@ public final class RequestRouter {
     private final GroupAdminHandler groupAdminHandler;
     private final CreateTopicsHandler createTopicsHandler;
     private final DeleteTopicsHandler deleteTopicsHandler;
+    private final CreatePartitionsHandler createPartitionsHandler;
     private final InitProducerIdHandler initProducerIdHandler;
 
     public RequestRouter(BrokerIdentity identity, TopicRegistry topics, PartitionLogs logs, OffsetStore offsets,
@@ -70,6 +73,7 @@ public final class RequestRouter {
         this.listOffsetsHandler = new ListOffsetsHandler(logs);
         this.metadataHandler = new MetadataHandler(identity, topics);
         this.createTopicsHandler = new CreateTopicsHandler(identity, topics);
+        this.createPartitionsHandler = new CreatePartitionsHandler(identity, topics);
         this.deleteTopicsHandler = new DeleteTopicsHandler(topics, logs, offsets, signal);
         deleteTopicsHandler.finishInterrupted();
     }
@@ -179,6 +183,11 @@ public final class RequestRouter {
                 DeleteTopicsRequest request = DeleteTopicsRequest.read(in);
                 in.expectEnd();
                 deleteTopicsHandler.handle(request).write(out);
+            }
+            case CREATE_PARTITIONS -> {
+                CreatePartitionsRequest request = CreatePartitionsRequest.read(in);
+                in.expectEnd();
+                createPartitionsHandler.handle(request).write(out);
             }
             case INIT_PRODUCER_ID -> {
                 InitProducerIdRequest request = InitProducerIdRequest.read(in);

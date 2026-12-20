@@ -31,6 +31,7 @@ EXPECTED = {
     "CreateTopics (19) Versions 2..4",
     "DeleteTopics (20) Versions 1..3",
     "InitProducerId (22) Versions 0..1",
+    "CreatePartitions (37) Versions 0..1",
     "DeleteGroups (42) Versions 0..1",
 }
 

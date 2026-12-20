@@ -6,7 +6,7 @@ Usage: python src/test/python/topics.py   (after `mvn verify`)
 import tempfile
 
 from confluent_kafka import KafkaError, KafkaException
-from confluent_kafka.admin import AdminClient, NewTopic
+from confluent_kafka.admin import AdminClient, NewPartitions, NewTopic
 
 from broker_process import Broker
 
@@ -15,6 +15,17 @@ def create(address, topic, **options):
     """Returns None if the topic was created, or the error code."""
     client = AdminClient({"bootstrap.servers": address})
     future = client.create_topics([topic], request_timeout=10, **options)[topic.topic]
+    try:
+        future.result()
+        return None
+    except KafkaException as e:
+        return e.args[0].code()
+
+
+def add_partitions(address, name, count):
+    """Returns None if it worked, or the error code."""
+    client = AdminClient({"bootstrap.servers": address})
+    future = client.create_partitions([NewPartitions(name, count)], request_timeout=10)[name]
     try:
         future.result()
         return None
@@ -48,7 +59,12 @@ def main():
                   KafkaError.INVALID_CONFIG)
             check(list_topics(broker.address, "missing"), {"missing": (KafkaError.UNKNOWN_TOPIC_OR_PART, [])})
             check(list_topics(broker.address), {"orders": (None, [0, 1, 2])})
-    print("OK: topics are created, survive a restart and are refused when invalid")
+            check(add_partitions(broker.address, "orders", 5), None)
+            check(add_partitions(broker.address, "orders", 5), KafkaError.INVALID_PARTITIONS)
+            check(add_partitions(broker.address, "missing", 5), KafkaError.UNKNOWN_TOPIC_OR_PART)
+        with Broker(data_dir) as broker:
+            check(list_topics(broker.address), {"orders": (None, [0, 1, 2, 3, 4])})
+    print("OK: topics are created, grow, survive a restart and are refused when invalid")
 
 
 if __name__ == "__main__":

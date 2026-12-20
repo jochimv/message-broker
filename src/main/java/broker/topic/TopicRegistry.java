@@ -59,6 +59,22 @@ public final class TopicRegistry {
     }
 
     /**
+     * @param partitionCount the new total
+     * @return false if there is no such topic, or if it already has as many partitions
+     * @throws IOException if the change could not be saved; nothing has changed then
+     */
+    public synchronized boolean addPartitions(String name, int partitionCount) throws IOException {
+        Topic topic = topics.get(name);
+        if (topic == null || partitionCount <= topic.partitionCount()) {
+            return false;
+        }
+        SortedMap<String, Topic> changed = new TreeMap<>(topics);
+        changed.put(name, new Topic(name, partitionCount));
+        replace(changed, deleting);
+        return true;
+    }
+
+    /**
      * Hides the topic, also after a restart.
      *
      * @return the topic, also if its deletion had started before, or null if it does not exist

@@ -19,6 +19,7 @@ public enum ApiKey {
     CREATE_TOPICS(19, 2, 4),
     DELETE_TOPICS(20, 1, 3),
     INIT_PRODUCER_ID(22, 0, 1),
+    CREATE_PARTITIONS(37, 0, 1),
     DELETE_GROUPS(42, 0, 1);
 
     private static final int NEVER_FLEXIBLE = Short.MAX_VALUE;
