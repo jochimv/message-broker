@@ -23,7 +23,8 @@ class FetchCodecTest {
     private static final String RACK = "0000 ";
 
     private static final FetchResponse RESPONSE = new FetchResponse(ErrorCode.NONE, List.of(new TopicResult("t",
-            List.of(new PartitionResult(2, ErrorCode.NONE, 9, 4, Hex.bytes("aabb"))))));
+            List.of(new PartitionResult(2, ErrorCode.NONE, 9, 8, 4, List.of(new FetchResponse.Aborted(7, 6)),
+                    Hex.bytes("aabb"))))));
 
     @Test
     void requestVersions() {
@@ -42,22 +43,22 @@ class FetchCodecTest {
     void responseVersions() {
         String throttle = "00000000 ";
         String errorAndSession = "0000 00000000 ";
-        String offsets = "0000 0000000000000009 0000000000000009 ";
+        String offsets = "0000 0000000000000009 0000000000000008 ";
         String start = "0000000000000004 ";
-        String noAborted = "00000000 ";
+        String aborted = "00000001 0000000000000007 0000000000000006 ";
         String records = "00000002 aabb";
-        assertWritten(4, throttle + TOPIC + offsets + noAborted + records);
-        assertWritten(5, throttle + TOPIC + offsets + start + noAborted + records);
-        assertWritten(6, throttle + TOPIC + offsets + start + noAborted + records);
+        assertWritten(4, throttle + TOPIC + offsets + aborted + records);
+        assertWritten(5, throttle + TOPIC + offsets + start + aborted + records);
+        assertWritten(6, throttle + TOPIC + offsets + start + aborted + records);
         for (int version = 7; version <= 10; version++) {
-            assertWritten(version, throttle + errorAndSession + TOPIC + offsets + start + noAborted + records);
+            assertWritten(version, throttle + errorAndSession + TOPIC + offsets + start + aborted + records);
         }
-        assertWritten(11, throttle + errorAndSession + TOPIC + offsets + start + noAborted + "ffffffff " + records);
+        assertWritten(11, throttle + errorAndSession + TOPIC + offsets + start + aborted + "ffffffff " + records);
     }
 
     private static void assertRead(int version, String hex) {
         ByteReader in = Hex.reader(hex);
-        assertEquals(new FetchRequest(500, 1, 4096, 0,
+        assertEquals(new FetchRequest(500, 1, 4096, true, 0,
                         List.of(new TopicFetch("t", List.of(new PartitionFetch(2, 9, 2048))))),
                 FetchRequest.read(in, (short) version));
         in.expectEnd();

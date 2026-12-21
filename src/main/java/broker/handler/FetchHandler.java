@@ -7,6 +7,7 @@ import broker.protocol.FetchRequest;
 import broker.protocol.FetchRequest.PartitionFetch;
 import broker.protocol.FetchRequest.TopicFetch;
 import broker.protocol.FetchResponse;
+import broker.protocol.FetchResponse.Aborted;
 import broker.protocol.FetchResponse.PartitionResult;
 import broker.protocol.FetchResponse.TopicResult;
 import broker.topic.PartitionLogs;
@@ -43,7 +44,7 @@ public final class FetchHandler {
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(request.maxWaitMillis());
         while (true) {
             long seen = signal.current();
-            Reader reader = new Reader(maxBytes);
+            Reader reader = new Reader(maxBytes, request.onlyCommitted());
             FetchResponse response = new FetchResponse(ErrorCode.NONE, reader.readAll(request.topics()));
             long nanosLeft = deadline - System.nanoTime();
             if (reader.total >= minBytes || reader.failed || nanosLeft <= 0) {
@@ -61,11 +62,13 @@ public final class FetchHandler {
     /** One pass over the requested partitions, sharing one size limit. */
     private final class Reader {
         private final int maxBytes;
+        private final boolean onlyCommitted;
         private long total;
         private boolean failed;
 
-        Reader(int maxBytes) {
+        Reader(int maxBytes, boolean onlyCommitted) {
             this.maxBytes = maxBytes;
+            this.onlyCommitted = onlyCommitted;
         }
 
         List<TopicResult> readAll(List<TopicFetch> topics) {
@@ -88,9 +91,15 @@ public final class FetchHandler {
                 }
                 int limit = Math.clamp(maxBytes - total, 0, Math.max(0, fetch.maxBytes()));
                 // The first batch is sent even if it is over the limit. Otherwise a client could never get past it.
-                byte[] records = log.read(fetch.offset(), limit, total == 0, false);
+                byte[] records = log.read(fetch.offset(), limit, total == 0, onlyCommitted);
                 total += records.length;
-                return new PartitionResult(fetch.index(), ErrorCode.NONE, log.endOffset(), log.startOffset(), records);
+                List<Aborted> aborted = onlyCommitted && records.length > 0
+                        ? log.abortedTransactions(fetch.offset()).stream()
+                                .map(transaction -> new Aborted(transaction.producerId(), transaction.firstOffset()))
+                                .toList()
+                        : List.of();
+                return new PartitionResult(fetch.index(), ErrorCode.NONE, log.endOffset(), log.lastStableOffset(),
+                        log.startOffset(), aborted, records);
             } catch (OffsetOutOfRangeException e) {
                 return failed(fetch, ErrorCode.OFFSET_OUT_OF_RANGE);
             } catch (ClosedChannelException e) {
@@ -103,7 +112,7 @@ public final class FetchHandler {
 
         private PartitionResult failed(PartitionFetch fetch, ErrorCode error) {
             failed = true;
-            return new PartitionResult(fetch.index(), error, UNKNOWN, UNKNOWN, NO_RECORDS);
+            return new PartitionResult(fetch.index(), error, UNKNOWN, UNKNOWN, UNKNOWN, List.of(), NO_RECORDS);
         }
     }
 }

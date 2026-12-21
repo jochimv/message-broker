@@ -5,9 +5,11 @@ import java.util.List;
 
 /**
  * @param maxWaitMillis how long to wait until at least minBytes are available
+ * @param onlyCommitted whether to leave out messages of unfinished transactions
  * @param sessionId 0 unless the client wants to continue a fetch session, which this broker never starts
  */
-public record FetchRequest(int maxWaitMillis, int minBytes, int maxBytes, int sessionId, List<TopicFetch> topics) {
+public record FetchRequest(int maxWaitMillis, int minBytes, int maxBytes, boolean onlyCommitted, int sessionId,
+        List<TopicFetch> topics) {
 
     public record TopicFetch(String name, List<PartitionFetch> partitions) {
     }
@@ -20,7 +22,7 @@ public record FetchRequest(int maxWaitMillis, int minBytes, int maxBytes, int se
         int maxWaitMillis = in.readInt32();
         int minBytes = in.readInt32();
         int maxBytes = in.readInt32();
-        in.readInt8(); // isolation level: there are no transactions, so both levels give the same answer
+        boolean onlyCommitted = in.readInt8() == 1; // isolation level
         int sessionId = 0;
         if (version >= 7) {
             sessionId = in.readInt32();
@@ -37,7 +39,7 @@ public record FetchRequest(int maxWaitMillis, int minBytes, int maxBytes, int se
         if (version >= 11) {
             in.readString(); // rack ID: there is only one broker to read from
         }
-        return new FetchRequest(maxWaitMillis, minBytes, maxBytes, sessionId, topics);
+        return new FetchRequest(maxWaitMillis, minBytes, maxBytes, onlyCommitted, sessionId, topics);
     }
 
     private static List<PartitionFetch> readPartitions(ByteReader in, short version) {

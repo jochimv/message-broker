@@ -10,8 +10,16 @@ public record FetchResponse(ErrorCode error, List<TopicResult> topics) {
     public record TopicResult(String name, List<PartitionResult> partitions) {
     }
 
-    /** @param endOffset the offset after the last message, or -1 if it is not known */
-    public record PartitionResult(int index, ErrorCode error, long endOffset, long startOffset, byte[] records) {
+    /**
+     * @param endOffset the offset after the last message, or -1 if it is not known
+     * @param stableOffset where the first unfinished transaction starts, or the end offset
+     * @param aborted the transactions among the records that the client has to ignore
+     */
+    public record PartitionResult(int index, ErrorCode error, long endOffset, long stableOffset, long startOffset,
+            List<Aborted> aborted, byte[] records) {
+    }
+
+    public record Aborted(long producerId, long firstOffset) {
     }
 
     public void write(ByteWriter out, short version) {
@@ -28,11 +36,15 @@ public record FetchResponse(ErrorCode error, List<TopicResult> topics) {
                 out.writeInt32(partition.index());
                 out.writeInt16(partition.error().code());
                 out.writeInt64(partition.endOffset()); // high watermark
-                out.writeInt64(partition.endOffset()); // last stable offset: the same without transactions
+                out.writeInt64(partition.stableOffset());
                 if (version >= 5) {
                     out.writeInt64(partition.startOffset());
                 }
-                out.writeInt32(0); // aborted transactions
+                out.writeInt32(partition.aborted().size());
+                for (Aborted transaction : partition.aborted()) {
+                    out.writeInt64(transaction.producerId());
+                    out.writeInt64(transaction.firstOffset());
+                }
                 if (version >= 11) {
                     out.writeInt32(NO_PREFERRED_REPLICA);
                 }

@@ -3,7 +3,8 @@ package broker.protocol;
 import java.util.ArrayList;
 import java.util.List;
 
-public record ListOffsetsRequest(List<TopicQuery> topics) {
+/** @param onlyCommitted whether to leave out messages of unfinished transactions */
+public record ListOffsetsRequest(boolean onlyCommitted, List<TopicQuery> topics) {
     public static final long LATEST = -1;
     public static final long EARLIEST = -2;
 
@@ -16,9 +17,7 @@ public record ListOffsetsRequest(List<TopicQuery> topics) {
 
     public static ListOffsetsRequest read(ByteReader in, short version) {
         in.readInt32(); // replica ID: always a client, because there are no other brokers
-        if (version >= 2) {
-            in.readInt8(); // isolation level: there are no transactions, so both levels give the same answer
-        }
+        boolean onlyCommitted = version >= 2 && in.readInt8() == 1; // isolation level
         int topicCount = in.readArrayLength();
         List<TopicQuery> topics = new ArrayList<>();
         for (int i = 0; i < topicCount; i++) {
@@ -34,6 +33,6 @@ public record ListOffsetsRequest(List<TopicQuery> topics) {
             }
             topics.add(new TopicQuery(name, partitions));
         }
-        return new ListOffsetsRequest(topics);
+        return new ListOffsetsRequest(onlyCommitted, topics);
     }
 }

@@ -27,19 +27,20 @@ public final class ListOffsetsHandler {
     public ListOffsetsResponse handle(ListOffsetsRequest request) {
         return new ListOffsetsResponse(request.topics().stream()
                 .map(topic -> new TopicResult(topic.name(), topic.partitions().stream()
-                        .map(partition -> find(topic.name(), partition))
+                        .map(partition -> find(topic.name(), partition, request.onlyCommitted()))
                         .toList()))
                 .toList());
     }
 
-    private PartitionResult find(String topic, PartitionQuery query) {
+    private PartitionResult find(String topic, PartitionQuery query, boolean onlyCommitted) {
         try {
             PartitionLog log = logs.find(topic, query.index());
             if (log == null) {
                 return failed(query, ErrorCode.UNKNOWN_TOPIC_OR_PARTITION);
             }
+            long end = onlyCommitted ? log.lastStableOffset() : log.endOffset();
             if (query.timestamp() == ListOffsetsRequest.LATEST) {
-                return found(query, log.endOffset());
+                return found(query, end);
             }
             if (query.timestamp() == ListOffsetsRequest.EARLIEST) {
                 return found(query, log.startOffset());
@@ -48,7 +49,7 @@ public final class ListOffsetsHandler {
                 return failed(query, ErrorCode.INVALID_REQUEST);
             }
             PartitionLog.OffsetAndTime found = log.findByTime(query.timestamp());
-            return found == null
+            return found == null || found.offset() >= end
                     ? new PartitionResult(query.index(), ErrorCode.NONE, UNKNOWN, UNKNOWN, UNKNOWN)
                     : new PartitionResult(query.index(), ErrorCode.NONE, found.time(), found.offset(),
                             PartitionLog.LEADER_EPOCH);

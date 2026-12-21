@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import broker.log.LogSettings;
+import broker.log.PartitionLog;
 import broker.log.TestBatches;
 import broker.protocol.ErrorCode;
 import broker.protocol.FetchRequest;
@@ -79,7 +80,7 @@ class FetchHandlerTest {
 
     @Test
     void fetchSessionsAreRefused() {
-        FetchResponse response = handler.handle(new FetchRequest(0, 1, NO_LIMIT, 5, List.of()));
+        FetchResponse response = handler.handle(new FetchRequest(0, 1, NO_LIMIT, false, 5, List.of()));
         assertEquals(ErrorCode.FETCH_SESSION_ID_NOT_FOUND, response.error());
     }
 
@@ -133,8 +134,27 @@ class FetchHandlerTest {
     }
 
     private List<PartitionResult> fetch(int waitMillis, int minBytes, int maxBytes, PartitionFetch... partitions) {
-        return handler.handle(new FetchRequest(waitMillis, minBytes, maxBytes, 0,
+        return handler.handle(new FetchRequest(waitMillis, minBytes, maxBytes, false, 0,
                 List.of(new TopicFetch("t", List.of(partitions))))).topics().get(0).partitions();
+    }
+
+    @Test
+    void readersCanLeaveOutUnfinishedAndAbortedTransactions() throws Exception {
+        PartitionLog log = logs.find("t", 0);
+        log.append(batch());
+        log.append(TestBatches.transactional(1, 7, 0, 0));
+        assertEquals(List.of(100, 2L, 1L, List.of()), committed(0));
+        assertEquals(List.of(0, 2L, 1L, List.of()), committed(1));
+        log.endTransaction(7, (short) 0, false, 0);
+        int all = log.read(0, NO_LIMIT, true, false).length;
+        assertEquals(List.of(all, 3L, 3L, List.of(new FetchResponse.Aborted(7, 1))), committed(0));
+        assertEquals(List.of(), fetch(0, 1, NO_LIMIT, from(0, 0)).get(0).aborted());
+    }
+
+    private List<Object> committed(long offset) {
+        PartitionResult result = handler.handle(new FetchRequest(0, 1, NO_LIMIT, true, 0,
+                List.of(new TopicFetch("t", List.of(from(0, offset)))))).topics().get(0).partitions().get(0);
+        return List.of(result.records().length, result.endOffset(), result.stableOffset(), result.aborted());
     }
 
     private static void assertSizes(List<Integer> expected, List<PartitionResult> results) {

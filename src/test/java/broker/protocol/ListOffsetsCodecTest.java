@@ -37,7 +37,7 @@ class ListOffsetsCodecTest {
 
     private static void assertRead(int version, String hex) {
         ByteReader in = Hex.reader(hex);
-        assertEquals(new ListOffsetsRequest(List.of(new TopicQuery("t",
+        assertEquals(new ListOffsetsRequest(version == 3, List.of(new TopicQuery("t",
                 List.of(new PartitionQuery(2, ListOffsetsRequest.LATEST))))), ListOffsetsRequest.read(in, (short) version));
         in.expectEnd();
     }
