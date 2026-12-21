@@ -64,6 +64,9 @@ final class ProducerSequences {
                 return stored.baseOffset;
             }
         }
+        if (producer.batches.isEmpty()) {
+            return -1; // only a marker is known, so any number has to be accepted
+        }
         int last = producer.batches.getLast().lastSequence;
         int expected = next(last);
         if (batch.baseSequence() == expected) {
@@ -84,6 +87,9 @@ final class ProducerSequences {
         if (producer.epoch != batch.producerEpoch()) {
             producer.epoch = batch.producerEpoch();
             producer.batches.clear();
+        }
+        if (batch.isControl()) {
+            return; // markers have no numbers, but can have a new epoch, which locks out the old producer
         }
         producer.batches.addLast(new StoredBatch(batch.baseSequence(), batch.lastSequence(), batch.baseOffset()));
         if (producer.batches.size() > REMEMBERED_BATCHES) {

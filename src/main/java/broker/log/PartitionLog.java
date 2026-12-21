@@ -43,6 +43,7 @@ public final class PartitionLog implements AutoCloseable {
     private final ConcurrentSkipListMap<Long, Segment> segments = new ConcurrentSkipListMap<>();
     private final ReentrantLock appendLock = new ReentrantLock();
     private final ProducerSequences producers = new ProducerSequences(MAX_PRODUCERS); // guarded by appendLock
+    private final Transactions transactions = new Transactions(); // changed under appendLock
     /** Set after the segment size, so every offset before it can be read. */
     private volatile long endOffset;
     private boolean failed; // guarded by appendLock
@@ -106,9 +107,14 @@ public final class PartitionLog implements AutoCloseable {
                 throw new IOException("Messages are missing: " + file + " should start at offset " + expectedOffset);
             }
             boolean isLast = file.equals(files.get(files.size() - 1));
-            expectedOffset = segment.scan(isLast, producers::add);
+            expectedOffset = segment.scan(isLast, this::remember);
         }
         endOffset = expectedOffset;
+    }
+
+    private void remember(RecordBatch batch, ByteBuffer data, int at) {
+        producers.add(batch);
+        transactions.add(batch, batch.isCommitMarker(data, at));
     }
 
     private long readStartOffset() throws IOException {
@@ -162,6 +168,7 @@ public final class PartitionLog implements AutoCloseable {
                     LOG.log(Level.WARNING, "Cannot delete an old file yet. The next start tries again", e);
                 }
             }
+            transactions.forgetBefore(newStart);
             LOG.log(Level.INFO, "Deleted " + count + " old files of " + directory + ". It now starts at offset "
                     + newStart);
             return count;
@@ -177,6 +184,50 @@ public final class PartitionLog implements AutoCloseable {
     /** The offset that the next message will get. */
     public long endOffset() {
         return endOffset;
+    }
+
+    /**
+     * Returns the offset where the first unfinished transaction starts, or {@link #endOffset} if there is none. All
+     * messages before it are either committed or in {@link #abortedTransactions}.
+     */
+    public long lastStableOffset() {
+        long end = endOffset; // read first: a new transaction is remembered before the end moves past it
+        return Math.min(end, transactions.firstOngoing());
+    }
+
+    /**
+     * Returns what readers of committed messages have to ignore from the offset on. Call this after reading the
+     * messages. It can include later transactions, which does no harm.
+     */
+    public List<AbortedTransaction> abortedTransactions(long offset) {
+        return transactions.abortedAfter(offset);
+    }
+
+    /** The producer of a transactional batch. */
+    public record TransactionalProducer(long id, short epoch) {
+    }
+
+    /** Returns the producer if the data starts with a transactional batch, otherwise null. */
+    public static TransactionalProducer transactionalProducer(byte[] batches) {
+        if (batches.length < RecordBatch.HEADER_BYTES) {
+            return null;
+        }
+        RecordBatch first = RecordBatch.readHeader(ByteBuffer.wrap(batches), 0);
+        return first.isTransactional() ? new TransactionalProducer(first.producerId(), first.producerEpoch()) : null;
+    }
+
+    /** Ends the transaction of this producer. Does nothing if it has none here, so this can be repeated. */
+    public void endTransaction(long producerId, short producerEpoch, boolean commit, long nowMillis)
+            throws IOException {
+        appendLock.lock();
+        try {
+            requireUsable();
+            if (transactions.isOngoing(producerId)) {
+                write(RecordBatch.marker(producerId, producerEpoch, commit, nowMillis));
+            }
+        } finally {
+            appendLock.unlock();
+        }
     }
 
     /**
@@ -209,30 +260,36 @@ public final class PartitionLog implements AutoCloseable {
             if (duplicateOffset >= 0) {
                 return duplicateOffset;
             }
-            long baseOffset = endOffset;
-            long nextOffset = baseOffset;
-            long latestTime = Long.MIN_VALUE;
-            for (int at = 0; at < batches.length; ) {
-                RecordBatch.assign(data, at, nextOffset, LEADER_EPOCH);
-                RecordBatch batch = RecordBatch.readHeader(data, at);
-                nextOffset = batch.nextOffset();
-                latestTime = Math.max(latestTime, batch.maxTimestamp());
-                at += (int) batch.totalBytes();
-            }
-            try {
-                segmentFor(batches.length).append(data, baseOffset, latestTime, settings.flushesEveryAppend());
-                unflushed = !settings.flushesEveryAppend();
-            } catch (IOException e) {
-                // It is unknown what reached the disk, and flushing again could wrongly report success.
-                failed = true;
-                throw e;
-            }
-            producers.add(RecordBatch.readHeader(data, 0));
-            endOffset = nextOffset;
-            return baseOffset;
+            return write(data);
         } finally {
             appendLock.unlock();
         }
+    }
+
+    /** Stores valid batches and returns the offset of the first message. The caller holds the lock. */
+    private long write(ByteBuffer data) throws IOException {
+        long baseOffset = endOffset;
+        long nextOffset = baseOffset;
+        long latestTime = Long.MIN_VALUE;
+        int size = data.limit();
+        for (int at = 0; at < size; ) {
+            RecordBatch.assign(data, at, nextOffset, LEADER_EPOCH);
+            RecordBatch batch = RecordBatch.readHeader(data, at);
+            nextOffset = batch.nextOffset();
+            latestTime = Math.max(latestTime, batch.maxTimestamp());
+            at += (int) batch.totalBytes();
+        }
+        try {
+            segmentFor(size).append(data, baseOffset, latestTime, settings.flushesEveryAppend());
+            unflushed = !settings.flushesEveryAppend();
+        } catch (IOException e) {
+            // It is unknown what reached the disk, and flushing again could wrongly report success.
+            failed = true;
+            throw e;
+        }
+        remember(RecordBatch.readHeader(data, 0), data, 0); // numbered batches and markers always come alone
+        endOffset = nextOffset;
+        return baseOffset;
     }
 
     /** Writes everything confirmed so far to disk. Only needed if appends are not flushed. */
@@ -304,10 +361,12 @@ public final class PartitionLog implements AutoCloseable {
      *
      * @param maxBytes the size limit
      * @param atLeastOne whether to return the first batch even if it is over the limit
+     * @param onlyStable whether to stop at the {@link #lastStableOffset}
      */
-    public byte[] read(long offset, int maxBytes, boolean atLeastOne) throws IOException, OffsetOutOfRangeException {
+    public byte[] read(long offset, int maxBytes, boolean atLeastOne, boolean onlyStable)
+            throws IOException, OffsetOutOfRangeException {
         try {
-            return readFrom(offset, maxBytes, atLeastOne);
+            return readFrom(offset, maxBytes, atLeastOne, onlyStable);
         } catch (ClosedChannelException e) {
             if (offset < startOffset()) { // these messages were deleted while they were read
                 throw new OffsetOutOfRangeException(offset, startOffset(), endOffset);
@@ -316,14 +375,21 @@ public final class PartitionLog implements AutoCloseable {
         }
     }
 
-    private byte[] readFrom(long offset, int maxBytes, boolean atLeastOne)
+    byte[] read(long offset, int maxBytes, boolean atLeastOne) throws IOException, OffsetOutOfRangeException {
+        return read(offset, maxBytes, atLeastOne, false);
+    }
+
+    private byte[] readFrom(long offset, int maxBytes, boolean atLeastOne, boolean onlyStable)
             throws IOException, OffsetOutOfRangeException {
         long end = endOffset;
         if (offset < startOffset() || offset > end) {
             throw new OffsetOutOfRangeException(offset, startOffset(), end);
         }
+        if (onlyStable) {
+            end = Math.min(end, transactions.firstOngoing()); // in this order, see lastStableOffset
+        }
         ByteArrayOutputStream result = new ByteArrayOutputStream();
-        if (offset == end) {
+        if (offset >= end) {
             return result.toByteArray();
         }
         var first = segments.floorEntry(offset);

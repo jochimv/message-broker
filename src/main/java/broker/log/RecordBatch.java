@@ -32,7 +32,23 @@ record RecordBatch(long baseOffset, long totalBytes, int leaderEpoch, byte magic
 
     private static final int COMPRESSION_MASK = 0x07;
     private static final int LAST_COMPRESSION_TYPE = 4;
-    private static final int TRANSACTIONAL_OR_CONTROL_MASK = 0x30;
+    private static final int TRANSACTIONAL_MASK = 0x10;
+    private static final int CONTROL_MASK = 0x20;
+
+    /** The only record of a marker, see {@link #marker}. Its last part is the type: 0 to abort, 1 to commit. */
+    private static final byte[] MARKER_RECORD_START = {
+        32,         // record length 16, as a zigzag number like the ones below
+        0, 0, 0,    // attributes, time delta, offset delta
+        8,          // key length 4
+        0, 0        // key: version
+    };
+    private static final int MARKER_TYPE_AT = HEADER_BYTES + MARKER_RECORD_START.length;
+    private static final byte[] MARKER_RECORD_END = {
+        12,         // value length 6
+        0, 0,       // value: version
+        0, 0, 0, 0, // value: coordinator epoch, which never changes on a single server
+        0           // no headers
+    };
 
     /** Reads the header that starts at the given index. The caller makes sure that all its bytes are there. */
     static RecordBatch readHeader(ByteBuffer buffer, int at) {
@@ -50,6 +66,45 @@ record RecordBatch(long baseOffset, long totalBytes, int leaderEpoch, byte magic
                 buffer.getShort(at + PRODUCER_EPOCH_AT),
                 buffer.getInt(at + BASE_SEQUENCE_AT),
                 buffer.getInt(at + RECORD_COUNT_AT));
+    }
+
+    /**
+     * Creates the batch that ends a transaction. It is a message too, with its own offset, but clients do not show
+     * it. The offset is assigned later.
+     */
+    static ByteBuffer marker(long producerId, short producerEpoch, boolean committed, long timeMillis) {
+        int size = MARKER_TYPE_AT + Short.BYTES + MARKER_RECORD_END.length;
+        ByteBuffer batch = ByteBuffer.allocate(size);
+        batch.putInt(LENGTH_AT, size - BYTES_BEFORE_LENGTH_COUNTS);
+        batch.put(MAGIC_AT, MAGIC);
+        batch.putShort(ATTRIBUTES_AT, (short) (TRANSACTIONAL_MASK | CONTROL_MASK));
+        batch.putLong(FIRST_TIMESTAMP_AT, timeMillis);
+        batch.putLong(MAX_TIMESTAMP_AT, timeMillis);
+        batch.putLong(PRODUCER_ID_AT, producerId);
+        batch.putShort(PRODUCER_EPOCH_AT, producerEpoch);
+        batch.putInt(BASE_SEQUENCE_AT, -1);
+        batch.putInt(RECORD_COUNT_AT, 1);
+        batch.put(HEADER_BYTES, MARKER_RECORD_START);
+        batch.putShort(MARKER_TYPE_AT, (short) (committed ? 1 : 0));
+        batch.put(MARKER_TYPE_AT + Short.BYTES, MARKER_RECORD_END);
+        CRC32C crc = new CRC32C();
+        crc.update(batch.slice(ATTRIBUTES_AT, size - ATTRIBUTES_AT));
+        batch.putInt(CRC_AT, (int) crc.getValue());
+        return batch;
+    }
+
+    /** Whether the batch at the given index is a marker that commits a transaction. */
+    boolean isCommitMarker(ByteBuffer data, int at) {
+        return isControl() && totalBytes >= MARKER_TYPE_AT + Short.BYTES && data.getShort(at + MARKER_TYPE_AT) == 1;
+    }
+
+    boolean isTransactional() {
+        return (attributes & TRANSACTIONAL_MASK) != 0;
+    }
+
+    /** Whether the batch was written by the broker itself, to end a transaction. */
+    boolean isControl() {
+        return (attributes & CONTROL_MASK) != 0;
     }
 
     /** Whether the producer numbers its messages, so that repeated ones are recognised. */
@@ -92,8 +147,11 @@ record RecordBatch(long baseOffset, long totalBytes, int leaderEpoch, byte magic
         if ((batch.attributes & COMPRESSION_MASK) > LAST_COMPRESSION_TYPE) {
             throw new InvalidBatchException("Unknown compression type");
         }
-        if ((batch.attributes & TRANSACTIONAL_OR_CONTROL_MASK) != 0) {
-            throw new InvalidBatchException("Transactions are not supported");
+        if (batch.isControl()) {
+            throw new InvalidBatchException("Only the broker writes control batches");
+        }
+        if (batch.isTransactional() && !batch.isNumbered()) {
+            throw new InvalidBatchException("A transactional batch needs a producer ID");
         }
         // A new batch has no gaps. Otherwise the offsets given out would not match the records.
         if (batch.recordCount < 1 || batch.lastOffsetDelta != batch.recordCount - 1) {

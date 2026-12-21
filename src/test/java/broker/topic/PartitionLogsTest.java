@@ -74,7 +74,7 @@ class PartitionLogsTest {
             logs.delete(topic); // repeating it does no harm
             assertFalse(Files.exists(dir.resolve("a-0")));
             assertThrows(ClosedChannelException.class, () -> old.append(TestBatches.batch(1, new byte[50])));
-            assertThrows(ClosedChannelException.class, () -> old.read(0, 1000, true));
+            assertThrows(ClosedChannelException.class, () -> old.read(0, 1000, true, false));
             assertFalse(Files.exists(dir.resolve("a-0")));
             assertEquals(3, logs.find("a-1", 0).endOffset());
 

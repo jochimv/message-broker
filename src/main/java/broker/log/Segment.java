@@ -7,7 +7,6 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.util.function.Consumer;
 
 /**
  * One file of a partition log. Only the newest segment grows. Its size counts only batches that are completely
@@ -19,6 +18,11 @@ final class Segment implements AutoCloseable {
     private static final int SCAN_CHUNK_BYTES = 1024 * 1024;
     /** The largest array that every Java runtime can allocate. */
     private static final int MAX_BATCH_BYTES = Integer.MAX_VALUE - 8;
+
+    interface BatchVisitor {
+        /** @param at where the batch starts in the data */
+        void visit(RecordBatch batch, ByteBuffer data, int at);
+    }
 
     private final long baseOffset;
     private final Path file;
@@ -79,7 +83,7 @@ final class Segment implements AutoCloseable {
      * @return the offset after the last message
      * @throws IOException if the file cannot be read, or is damaged and may not be cut
      */
-    long scan(boolean cutDamagedEnd, Consumer<RecordBatch> visitor) throws IOException {
+    long scan(boolean cutDamagedEnd, BatchVisitor visitor) throws IOException {
         long fileSize = channel.size();
         long position = 0;
         long nextOffset = baseOffset;
@@ -95,7 +99,7 @@ final class Segment implements AutoCloseable {
                 if (!batch.isIntact(chunk, at, nextOffset, PartitionLog.LEADER_EPOCH)) {
                     break;
                 }
-                visitor.accept(batch);
+                visitor.visit(batch, chunk, at);
                 index.add(nextOffset, position + at, latestTime);
                 latestTime = Math.max(latestTime, batch.maxTimestamp());
                 nextOffset = batch.nextOffset();

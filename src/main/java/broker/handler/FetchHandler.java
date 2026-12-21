@@ -88,7 +88,7 @@ public final class FetchHandler {
                 }
                 int limit = Math.clamp(maxBytes - total, 0, Math.max(0, fetch.maxBytes()));
                 // The first batch is sent even if it is over the limit. Otherwise a client could never get past it.
-                byte[] records = log.read(fetch.offset(), limit, total == 0);
+                byte[] records = log.read(fetch.offset(), limit, total == 0, false);
                 total += records.length;
                 return new PartitionResult(fetch.index(), ErrorCode.NONE, log.endOffset(), log.startOffset(), records);
             } catch (OffsetOutOfRangeException e) {

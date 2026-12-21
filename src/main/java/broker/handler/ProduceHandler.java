@@ -55,6 +55,9 @@ public final class ProduceHandler {
             if (partition.records() == null) {
                 return failed(partition, ErrorCode.CORRUPT_MESSAGE, "There are no batches");
             }
+            if (PartitionLog.transactionalProducer(partition.records()) != null) {
+                return failed(partition, ErrorCode.CORRUPT_MESSAGE, "Transactions are not supported");
+            }
             long baseOffset = log.append(partition.records());
             signal.signal();
             return new PartitionResult(partition.index(), ErrorCode.NONE, baseOffset, log.startOffset(), null);
