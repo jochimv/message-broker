@@ -45,7 +45,7 @@ class TransactionHandlerTest {
 
     @BeforeEach
     void open() throws IOException {
-        stores = Stores.open(dir, SETTINGS);
+        stores = Stores.open(dir, SETTINGS, 60_000);
         stores.topics().create(new Topic("t", 2));
         stores.topics().create(new Topic("gone", 1));
         producer = new InitProducerIdHandler(stores.producerIds(), stores.transactions())
@@ -107,7 +107,7 @@ class TransactionHandlerTest {
         add("t", 0);
         produce(0, 0);
         stores.close();
-        stores = Stores.open(dir, SETTINGS);
+        stores = Stores.open(dir, SETTINGS, 60_000);
         assertEquals(0, stores.logs().find("t", 0).lastStableOffset());
         assertEquals(ErrorCode.NONE, produce(0, 1));
         assertEquals(ErrorCode.NONE, end(true));

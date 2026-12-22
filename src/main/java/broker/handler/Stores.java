@@ -13,7 +13,8 @@ import java.nio.file.Path;
 public record Stores(TopicRegistry topics, PartitionLogs logs, OffsetStore offsets, ProducerIds producerIds,
         AppendSignal signal, TransactionCoordinator transactions) implements AutoCloseable {
 
-    public static Stores open(Path dataDir, LogSettings settings) throws IOException {
+    public static Stores open(Path dataDir, LogSettings settings, long transactionalIdExpirationMillis)
+            throws IOException {
         TopicRegistry topics = TopicRegistry.open(dataDir);
         ProducerIds producerIds = ProducerIds.open(dataDir);
         AppendSignal signal = new AppendSignal();
@@ -22,7 +23,7 @@ public record Stores(TopicRegistry topics, PartitionLogs logs, OffsetStore offse
         try {
             offsets = OffsetStore.open(dataDir);
             TransactionCoordinator transactions = TransactionCoordinator.open(dataDir, producerIds,
-                    new TransactionParticipants(topics, logs, offsets, signal));
+                    new TransactionParticipants(topics, logs, offsets, signal), transactionalIdExpirationMillis);
             return new Stores(topics, logs, offsets, producerIds, signal, transactions);
         } catch (IOException | RuntimeException e) {
             closeAll(logs, offsets, null, e);

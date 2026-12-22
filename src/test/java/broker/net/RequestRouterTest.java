@@ -53,7 +53,7 @@ class RequestRouterTest {
 
     @BeforeEach
     void createRouter() throws IOException {
-        stores = Stores.open(dir, LogSettings.flushAlways(1_000_000));
+        stores = Stores.open(dir, LogSettings.flushAlways(1_000_000), 60_000);
         router = new RequestRouter(new BrokerIdentity(0, "host", 9092), stores, Retention.FOREVER);
     }
 

@@ -25,7 +25,7 @@ public final class Broker implements AutoCloseable {
         DirectoryLock lock = DirectoryLock.acquire(config.dataDir());
         Stores stores = null;
         try {
-            stores = Stores.open(config.dataDir(), config.logSettings());
+            stores = Stores.open(config.dataDir(), config.logSettings(), config.transactionalIdExpirationMillis());
             stores.logs().deleteOldMessagesRegularly(config.retention(), config.retentionCheckMillis());
             // Bound before the rest, because the advertised port may be the one chosen by the system.
             BrokerServer server =

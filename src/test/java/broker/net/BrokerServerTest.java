@@ -47,7 +47,7 @@ class BrokerServerTest {
     @BeforeEach
     void startServer() throws IOException {
         server = BrokerServer.bind("127.0.0.1", 0, LIMITS);
-        stores = Stores.open(dir, LogSettings.flushAlways(1_000_000));
+        stores = Stores.open(dir, LogSettings.flushAlways(1_000_000), 60_000);
         server.start(new RequestRouter(new BrokerIdentity(0, "localhost", server.port()), stores, Retention.FOREVER));
     }
 

@@ -64,6 +64,7 @@ the file.
 | `retention.ms` | keep forever | Delete messages older than this |
 | `retention.bytes` | keep forever | Delete the oldest messages of a partition that has more than this |
 | `retention.check.interval.ms` | `60000` | How often old messages are deleted |
+| `transactional.id.expiration.ms` | `604800000` | Forget a `transactional.id` that was not used for this long, counted from the start of the broker at the earliest |
 | `request.max.bytes` | `104857600` | Larger requests close the connection |
 | `connections.max` | `10000` | Further clients are turned away |
 | `connections.max.idle.ms` | `600000` | Close a connection when its client sends nothing for this long |
@@ -108,7 +109,6 @@ to `segment.max.bytes` more than the limits say. A topic can have its own `reten
 - Consumer groups have no fixed members (`group.instance.id`).
 - A producer that retries after a lost connection can store a message twice, unless it numbers its messages
   (`enable.idempotence`) or uses transactions.
-- Every `transactional.id` is remembered forever, so do not use a new one for each start of a program.
 - By default there are no limits for old messages, so the disk fills up eventually.
 - Looking up an offset by time finds the right batch, not the exact message in it, so a reader can get a few older
   messages first.

@@ -21,7 +21,8 @@ import java.util.concurrent.locks.ReentrantLock;
  * Keeps track of all transactions. Ending one takes three steps: the decision is stored, then every participant
  * learns about it, then the end is stored. After a crash or an error, the last two steps are repeated.
  *
- * <p>A transaction that takes too long is aborted, because it holds up the readers of committed messages.
+ * <p>A transaction that takes too long is aborted, because it holds up the readers of committed messages. A program
+ * that has not written transactions for a long time is forgotten. The time starts again when the broker starts.
  */
 public final class TransactionCoordinator implements AutoCloseable {
     private static final Logger LOG = System.getLogger(TransactionCoordinator.class.getName());
@@ -44,9 +45,9 @@ public final class TransactionCoordinator implements AutoCloseable {
         private final String transactionalId;
         /** Held during every step, so a transaction never ends while one of its messages is being stored. */
         private final ReentrantLock lock = new ReentrantLock();
-        /** Null until the first start is stored. Changed while holding both this lock and the one of the journal. */
+        /** Null until the first start is stored, and after the program was forgotten. Changed while holding both this lock and the one of the journal. */
         private volatile TransactionState state;
-        /** When to abort it if it is ongoing, or when to try again to finish it. Guarded by lock. */
+        /** When to abort it if it is ongoing, try again to finish it, or forget the program. Guarded by lock. */
         private long deadline;
 
         Entry(String transactionalId) {
@@ -56,23 +57,31 @@ public final class TransactionCoordinator implements AutoCloseable {
 
     private final Participants participants;
     private final ProducerIds producerIds;
+    private final long expirationNanos;
     private final Map<String, Entry> byTransactionalId = new ConcurrentHashMap<>();
     private final Map<Long, Entry> byProducerId = new ConcurrentHashMap<>();
     private final ReentrantLock journalLock = new ReentrantLock();
     private final Journal journal; // guarded by journalLock
     private volatile boolean closed;
 
-    private TransactionCoordinator(Journal journal, ProducerIds producerIds, Participants participants) {
+    private TransactionCoordinator(Journal journal, ProducerIds producerIds, Participants participants,
+            long expirationNanos) {
+        this.expirationNanos = expirationNanos;
         this.journal = journal;
         this.producerIds = producerIds;
         this.participants = participants;
     }
 
-    /** Finishes the transactions that were already decided. The others can go on. */
-    public static TransactionCoordinator open(Path dataDir, ProducerIds producerIds, Participants participants)
-            throws IOException {
+    /**
+     * Finishes the transactions that were already decided. The others can go on.
+     *
+     * @param expirationMillis how long to remember a transactional ID that is not used
+     */
+    public static TransactionCoordinator open(Path dataDir, ProducerIds producerIds, Participants participants,
+            long expirationMillis) throws IOException {
         Journal journal = new Journal(dataDir.resolve("transactions.journal"), COMPACT_AFTER_BYTES);
-        TransactionCoordinator coordinator = new TransactionCoordinator(journal, producerIds, participants);
+        TransactionCoordinator coordinator = new TransactionCoordinator(journal, producerIds, participants,
+                TimeUnit.MILLISECONDS.toNanos(expirationMillis));
         for (byte[] content : journal.read()) {
             Map.Entry<String, TransactionState> stored = TransactionState.decode(content);
             Entry entry = coordinator.byTransactionalId.computeIfAbsent(stored.getKey(), Entry::new);
@@ -81,7 +90,11 @@ public final class TransactionCoordinator implements AutoCloseable {
         long now = System.nanoTime();
         for (Entry entry : coordinator.byTransactionalId.values()) {
             coordinator.byProducerId.put(entry.state.producerId(), entry);
-            entry.deadline = entry.state.isDecided() ? now : now + timeoutNanos(entry.state);
+            entry.deadline = switch (entry.state.phase()) {
+                case ONGOING -> now + timeoutNanos(entry.state);
+                case COMMITTING, ABORTING -> now;
+                case NEW, COMMITTED, ABORTED -> now + coordinator.expirationNanos;
+            };
         }
         journal.replace(coordinator.currentEntries());
         coordinator.checkDeadlines(now);
@@ -97,8 +110,7 @@ public final class TransactionCoordinator implements AutoCloseable {
         if (timeoutMillis <= 0 || timeoutMillis > MAX_TIMEOUT_MILLIS) {
             return InitResult.failed(ErrorCode.INVALID_TRANSACTION_TIMEOUT);
         }
-        Entry entry = byTransactionalId.computeIfAbsent(transactionalId, Entry::new);
-        entry.lock.lock();
+        Entry entry = lockOrCreate(transactionalId);
         try {
             if (entry.state != null && entry.state.phase() == Phase.ONGOING) {
                 abortAndLockOut(entry);
@@ -110,6 +122,7 @@ public final class TransactionCoordinator implements AutoCloseable {
                     ? TransactionState.start(producerIds.next(), (short) 0, timeoutMillis)
                     : TransactionState.start(old.producerId(), (short) (old.producerEpoch() + 1), timeoutMillis);
             save(entry, started);
+            entry.deadline = System.nanoTime() + expirationNanos;
             if (old != null && old.producerId() != started.producerId()) {
                 byProducerId.remove(old.producerId());
             }
@@ -119,6 +132,17 @@ public final class TransactionCoordinator implements AutoCloseable {
             return InitResult.failed(tryAgain(entry, e));
         } finally {
             entry.lock.unlock();
+        }
+    }
+
+    private Entry lockOrCreate(String transactionalId) {
+        while (true) {
+            Entry entry = byTransactionalId.computeIfAbsent(transactionalId, Entry::new);
+            entry.lock.lock();
+            if (byTransactionalId.get(transactionalId) == entry) {
+                return entry;
+            }
+            entry.lock.unlock(); // it was forgotten while we waited for the lock
         }
     }
 
@@ -261,6 +285,19 @@ public final class TransactionCoordinator implements AutoCloseable {
             }
         }
         save(entry, state.finished());
+        entry.deadline = System.nanoTime() + expirationNanos;
+    }
+
+    /** The journal still has the entry until it is compacted. If it comes back after a restart, that does no harm. */
+    private void forget(Entry entry) {
+        byProducerId.remove(entry.state.producerId(), entry);
+        byTransactionalId.remove(entry.transactionalId, entry);
+        journalLock.lock();
+        try {
+            entry.state = null;
+        } finally {
+            journalLock.unlock();
+        }
     }
 
     private void save(Entry entry, TransactionState state) throws IOException {
@@ -292,7 +329,10 @@ public final class TransactionCoordinator implements AutoCloseable {
         }
     }
 
-    /** Aborts transactions that take too long, and finishes those that could not be finished before. */
+    /**
+     * Aborts transactions that take too long, finishes those that could not be finished before, and forgets programs
+     * that have not written any for a long time.
+     */
     void checkDeadlines(long now) {
         for (Entry entry : byTransactionalId.values()) {
             entry.lock.lock();
@@ -306,6 +346,8 @@ public final class TransactionCoordinator implements AutoCloseable {
                     abortAndLockOut(entry);
                 } else if (entry.state.isDecided()) {
                     finish(entry);
+                } else {
+                    forget(entry);
                 }
             } catch (IOException e) {
                 tryAgain(entry, e);

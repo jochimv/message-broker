@@ -20,7 +20,7 @@ class InitProducerIdTest {
 
     @Test
     void everyProducerGetsItsOwnId() throws IOException {
-        try (Stores stores = Stores.open(dir, LogSettings.flushAlways(1_000_000))) {
+        try (Stores stores = Stores.open(dir, LogSettings.flushAlways(1_000_000), 60_000)) {
             InitProducerIdHandler handler = new InitProducerIdHandler(stores.producerIds(), stores.transactions());
             InitProducerIdResponse first = handler.handle(new InitProducerIdRequest(null, 0));
             assertEquals(ErrorCode.NONE, first.error());

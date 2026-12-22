@@ -19,7 +19,7 @@ class BrokerConfigTest {
     @Test
     void defaults() throws IOException {
         assertEquals(new BrokerConfig("127.0.0.1", 9092, "127.0.0.1", 0, Path.of("data"), LogSettings.flushAlways(134_217_728),
-                        Retention.FOREVER, 60_000, new ConnectionLimits(104_857_600, 10_000, 600_000)),
+                        Retention.FOREVER, 60_000, 604_800_000, new ConnectionLimits(104_857_600, 10_000, 600_000)),
                 BrokerConfig.load());
     }
 
@@ -28,7 +28,7 @@ class BrokerConfigTest {
         Path file = Files.writeString(dir.resolve("broker.properties"),
                 "listen.host=0.0.0.0\nlisten.port=1000\nadvertised.host=example.org\nadvertised.port=3000\n");
         assertEquals(new BrokerConfig("0.0.0.0", 2000, "example.org", 3000, Path.of("elsewhere"), LogSettings.flushAlways(134_217_728),
-                        Retention.FOREVER, 60_000, new ConnectionLimits(104_857_600, 10_000, 600_000)),
+                        Retention.FOREVER, 60_000, 604_800_000, new ConnectionLimits(104_857_600, 10_000, 600_000)),
                 BrokerConfig.load("--listen.port=2000", "--config=" + file, "--data.dir=elsewhere"));
     }
 
@@ -57,7 +57,8 @@ class BrokerConfigTest {
     @ParameterizedTest
     @ValueSource(strings = {"listen.port=1", "--listen.port", "--listen.prot=1", "--listen.port=x",
             "--listen.port=65536", "--listen.port=-1", "--request.max.bytes=0",
-            "--segment.max.bytes=0", "--flush=never", "--flush.interval.ms=0", "--retention.ms=0", "--retention.bytes=-1", "--retention.check.interval.ms=0", "--connections.max=0", "--connections.max.idle.ms=0"})
+            "--segment.max.bytes=0", "--flush=never", "--flush.interval.ms=0", "--retention.ms=0", "--retention.bytes=-1", "--retention.check.interval.ms=0", "--connections.max=0", "--connections.max.idle.ms=0",
+            "--transactional.id.expiration.ms=0"})
     void badArgumentsAreRejected(String argument) {
         assertThrows(IllegalArgumentException.class, () -> BrokerConfig.load(argument));
     }

@@ -39,7 +39,7 @@ class RandomRequestsTest {
         long seed = System.nanoTime();
         Random random = new Random(seed);
         int answered = 0;
-        try (Stores stores = Stores.open(dir, LogSettings.flushAlways(1000))) {
+        try (Stores stores = Stores.open(dir, LogSettings.flushAlways(1000), 60_000)) {
             RequestRouter router = new RequestRouter(new BrokerIdentity(0, "h", 9092), stores, Retention.FOREVER);
             for (int i = 0; i < 200_000; i++) {
                 if (i % 100 == 0) {

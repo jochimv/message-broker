@@ -27,6 +27,7 @@ class TransactionCoordinatorTest {
     private static final TopicPartition A = new TopicPartition("a", 0);
     private static final TopicPartition B = new TopicPartition("b", 1);
     private static final int TIMEOUT_MILLIS = 60_000;
+    private static final int EXPIRATION_MILLIS = 600_000;
 
     /** Writes down what happens and can be told to fail. */
     private static final class Recorder implements Participants {
@@ -69,7 +70,7 @@ class TransactionCoordinatorTest {
     @BeforeEach
     void open() throws IOException {
         ids = ProducerIds.open(dir);
-        coordinator = TransactionCoordinator.open(dir, ids, recorder);
+        coordinator = TransactionCoordinator.open(dir, ids, recorder, EXPIRATION_MILLIS);
     }
 
     @AfterEach
@@ -79,7 +80,7 @@ class TransactionCoordinatorTest {
 
     private void restart() throws IOException {
         coordinator.close();
-        coordinator = TransactionCoordinator.open(dir, ids, recorder);
+        coordinator = TransactionCoordinator.open(dir, ids, recorder, EXPIRATION_MILLIS);
     }
 
     @Test
@@ -214,6 +215,42 @@ class TransactionCoordinatorTest {
     }
 
     @Test
+    void unusedProgramIsForgotten() throws IOException {
+        InitResult p = init();
+        add(p, A);
+        end(p, true);
+        long later = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(EXPIRATION_MILLIS);
+        coordinator.checkDeadlines(later - TimeUnit.SECONDS.toNanos(5));
+        assertEquals(ErrorCode.NONE, end(p, true));
+        coordinator.checkDeadlines(later);
+        assertEquals(ErrorCode.INVALID_PRODUCER_ID_MAPPING, add(p, A));
+        assertEquals(ErrorCode.INVALID_PRODUCER_ID_MAPPING, permit(p, A));
+
+        InitResult fresh = init();
+        assertNotEquals(p.producerId(), fresh.producerId());
+        assertEquals(0, fresh.producerEpoch());
+        restart();
+        assertEquals(ErrorCode.NONE, add(fresh, A));
+        assertEquals(ErrorCode.INVALID_PRODUCER_ID_MAPPING, add(p, A));
+    }
+
+    @Test
+    void programThatStartsWhileItIsForgottenIsKept() throws InterruptedException {
+        long later = System.nanoTime() + 2 * TimeUnit.MILLISECONDS.toNanos(EXPIRATION_MILLIS);
+        for (int i = 0; i < 300; i++) {
+            init();
+            Thread forgetting = Thread.ofPlatform().start(() -> coordinator.checkDeadlines(later));
+            InitResult p = init();
+            forgetting.join();
+            // It was forgotten before, after or not at all. In every case a new start must work.
+            InitResult next = add(p, A) == ErrorCode.NONE ? p : init();
+            assertEquals(ErrorCode.NONE, add(next, A));
+            assertEquals(ErrorCode.NONE, permit(next, A));
+            assertEquals(ErrorCode.NONE, end(next, true));
+        }
+    }
+
+    @Test
     void getsANewIdBeforeTheEpochsRunOut() throws IOException {
         long firstId = init().producerId();
         coordinator.close();
@@ -221,7 +258,7 @@ class TransactionCoordinatorTest {
             short almostLast = Short.MAX_VALUE - 3;
             journal.replace(List.of(TransactionState.start(firstId, almostLast, TIMEOUT_MILLIS).encode("t")));
         }
-        coordinator = TransactionCoordinator.open(dir, ids, recorder);
+        coordinator = TransactionCoordinator.open(dir, ids, recorder, EXPIRATION_MILLIS);
         InitResult last = init();
         assertEquals(firstId, last.producerId());
         assertEquals(Short.MAX_VALUE - 2, last.producerEpoch());
