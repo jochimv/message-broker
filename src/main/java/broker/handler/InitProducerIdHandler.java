@@ -4,6 +4,8 @@ import broker.log.ProducerIds;
 import broker.protocol.ErrorCode;
 import broker.protocol.InitProducerIdRequest;
 import broker.protocol.InitProducerIdResponse;
+import broker.transaction.TransactionCoordinator;
+import broker.transaction.TransactionCoordinator.InitResult;
 import java.io.IOException;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
@@ -14,14 +16,17 @@ public final class InitProducerIdHandler {
     private static final short NONE = -1;
 
     private final ProducerIds ids;
+    private final TransactionCoordinator transactions;
 
-    public InitProducerIdHandler(ProducerIds ids) {
+    public InitProducerIdHandler(ProducerIds ids, TransactionCoordinator transactions) {
         this.ids = ids;
+        this.transactions = transactions;
     }
 
     public InitProducerIdResponse handle(InitProducerIdRequest request) {
         if (request.transactionalId() != null) {
-            return new InitProducerIdResponse(ErrorCode.INVALID_REQUEST, NONE, NONE); // no transactions
+            InitResult result = transactions.init(request.transactionalId(), request.timeoutMillis());
+            return new InitProducerIdResponse(result.error(), result.producerId(), result.producerEpoch());
         }
         try {
             return new InitProducerIdResponse(ErrorCode.NONE, ids.next(), (short) 0);

@@ -48,7 +48,7 @@ class FetchHandlerTest {
         topics.create(new Topic("t", 3));
         logs = PartitionLogs.open(dir, topics, LogSettings.flushAlways(1_000_000));
         AppendSignal signal = new AppendSignal();
-        producer = new ProduceHandler(logs, signal);
+        producer = new ProduceHandler(logs, signal, null);
         handler = new FetchHandler(logs, signal);
     }
 

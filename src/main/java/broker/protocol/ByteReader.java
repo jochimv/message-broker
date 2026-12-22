@@ -102,6 +102,19 @@ public final class ByteReader {
         return readUtf8(lengthPlusOne - 1);
     }
 
+    /** Like {@link #readCompactString}, but the length 0 means null. */
+    public String readCompactNullableString() {
+        int lengthPlusOne = readUnsignedVarint();
+        return lengthPlusOne == 0 ? null : readUtf8(lengthPlusOne - 1);
+    }
+
+    /** Unsigned varint holding the element count + 1. */
+    public int readCompactArrayLength() {
+        int length = readUnsignedVarint() - 1;
+        require(length);
+        return length;
+    }
+
     /** INT32 element count. */
     public int readArrayLength() {
         int length = readInt32();

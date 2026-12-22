@@ -2,10 +2,9 @@ package broker.net;
 
 import static org.junit.jupiter.api.Assertions.fail;
 
-import broker.group.OffsetStore;
 import broker.handler.BrokerIdentity;
+import broker.handler.Stores;
 import broker.log.LogSettings;
-import broker.log.ProducerIds;
 import broker.log.Retention;
 import broker.log.TestBatches;
 import broker.protocol.ApiKey;
@@ -14,9 +13,7 @@ import broker.protocol.FetchRequest;
 import broker.protocol.JoinGroupRequest;
 import broker.protocol.ProtocolException;
 import broker.protocol.SyncGroupRequest;
-import broker.topic.PartitionLogs;
 import broker.topic.Topic;
-import broker.topic.TopicRegistry;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -41,16 +38,12 @@ class RandomRequestsTest {
     void randomRequestsNeverCauseInternalErrors() throws Exception {
         long seed = System.nanoTime();
         Random random = new Random(seed);
-        TopicRegistry topics = TopicRegistry.open(dir);
-        topics.create(new Topic("t", 2));
         int answered = 0;
-        try (PartitionLogs logs = PartitionLogs.open(dir, topics, LogSettings.flushAlways(1000));
-                OffsetStore offsets = OffsetStore.open(dir)) {
-            RequestRouter router = new RequestRouter(new BrokerIdentity(0, "h", 9092), topics, logs, offsets,
-                    ProducerIds.open(dir), Retention.FOREVER);
+        try (Stores stores = Stores.open(dir, LogSettings.flushAlways(1000))) {
+            RequestRouter router = new RequestRouter(new BrokerIdentity(0, "h", 9092), stores, Retention.FOREVER);
             for (int i = 0; i < 200_000; i++) {
                 if (i % 100 == 0) {
-                    topics.create(new Topic("t", 2)); // a random request may have deleted it
+                    stores.topics().create(new Topic("t", 2)); // a random request may have deleted it
                 }
                 ApiKey api = ApiKey.values()[random.nextInt(ApiKey.values().length)];
                 short version = (short) (api.minVersion() + random.nextInt(api.maxVersion() - api.minVersion() + 1));

@@ -17,8 +17,11 @@ import broker.handler.InitProducerIdHandler;
 import broker.handler.ListOffsetsHandler;
 import broker.handler.MetadataHandler;
 import broker.handler.ProduceHandler;
-import broker.log.ProducerIds;
+import broker.handler.Stores;
+import broker.handler.TransactionHandler;
 import broker.log.Retention;
+import broker.protocol.AddOffsetsToTxnRequest;
+import broker.protocol.AddPartitionsToTxnRequest;
 import broker.protocol.AlterConfigsRequest;
 import broker.protocol.ApiKey;
 import broker.protocol.ApiVersionsRequest;
@@ -31,6 +34,7 @@ import broker.protocol.DeleteGroupsRequest;
 import broker.protocol.DeleteTopicsRequest;
 import broker.protocol.DescribeConfigsRequest;
 import broker.protocol.DescribeGroupsRequest;
+import broker.protocol.EndTxnRequest;
 import broker.protocol.FetchRequest;
 import broker.protocol.FindCoordinatorRequest;
 import broker.protocol.HeartbeatRequest;
@@ -46,11 +50,15 @@ import broker.protocol.ProduceResponse;
 import broker.protocol.ProtocolException;
 import broker.protocol.RequestHeader;
 import broker.protocol.SyncGroupRequest;
+import broker.protocol.TxnOffsetCommitRequest;
 import broker.topic.PartitionLogs;
 import broker.topic.TopicRegistry;
 
 /** Decodes one request frame, passes it to its handler and encodes the response frame. */
 public final class RequestRouter {
+    /** For responses that have had this field since version 0. */
+    private static final short WITH_THROTTLE_TIME = 1;
+
     private final ApiVersionsHandler apiVersionsHandler = new ApiVersionsHandler();
     private final ProduceHandler produceHandler;
     private final FetchHandler fetchHandler;
@@ -64,17 +72,21 @@ public final class RequestRouter {
     private final CreatePartitionsHandler createPartitionsHandler;
     private final InitProducerIdHandler initProducerIdHandler;
     private final ConfigsHandler configsHandler;
+    private final TransactionHandler transactionHandler;
 
-    public RequestRouter(BrokerIdentity identity, TopicRegistry topics, PartitionLogs logs, OffsetStore offsets,
-            ProducerIds producerIds, Retention retention) {
-        this.initProducerIdHandler = new InitProducerIdHandler(producerIds);
+    public RequestRouter(BrokerIdentity identity, Stores stores, Retention retention) {
+        TopicRegistry topics = stores.topics();
+        PartitionLogs logs = stores.logs();
+        OffsetStore offsets = stores.offsets();
+        AppendSignal signal = stores.signal();
+        this.initProducerIdHandler = new InitProducerIdHandler(stores.producerIds(), stores.transactions());
         this.configsHandler = new ConfigsHandler(topics, retention);
         GroupCoordinator groups = new GroupCoordinator();
         this.groupHandler = new GroupHandler(identity, groups);
         this.groupOffsetsHandler = new GroupOffsetsHandler(topics, groups, offsets);
         this.groupAdminHandler = new GroupAdminHandler(groups, offsets);
-        AppendSignal signal = new AppendSignal();
-        this.produceHandler = new ProduceHandler(logs, signal);
+        this.transactionHandler = new TransactionHandler(topics, groups, stores.transactions());
+        this.produceHandler = new ProduceHandler(logs, signal, stores.transactions());
         this.fetchHandler = new FetchHandler(logs, signal);
         this.listOffsetsHandler = new ListOffsetsHandler(logs);
         this.metadataHandler = new MetadataHandler(identity, topics);
@@ -189,6 +201,30 @@ public final class RequestRouter {
                 DeleteTopicsRequest request = DeleteTopicsRequest.read(in);
                 in.expectEnd();
                 deleteTopicsHandler.handle(request).write(out);
+            }
+            case ADD_PARTITIONS_TO_TXN -> {
+                AddPartitionsToTxnRequest request = AddPartitionsToTxnRequest.read(in);
+                in.expectEnd();
+                transactionHandler.addPartitions(request).write(out, false);
+            }
+            case ADD_OFFSETS_TO_TXN -> {
+                AddOffsetsToTxnRequest request = AddOffsetsToTxnRequest.read(in);
+                in.expectEnd();
+                transactionHandler.addOffsets(request).write(out, WITH_THROTTLE_TIME);
+            }
+            case END_TXN -> {
+                EndTxnRequest request = EndTxnRequest.read(in);
+                in.expectEnd();
+                transactionHandler.end(request).write(out, WITH_THROTTLE_TIME);
+            }
+            case TXN_OFFSET_COMMIT -> {
+                TxnOffsetCommitRequest request = TxnOffsetCommitRequest.read(in, version);
+                in.expectEnd();
+                boolean flexible = api.isFlexible(version);
+                if (flexible) {
+                    out.writeEmptyTaggedFields(); // the end of the response header
+                }
+                transactionHandler.commitOffsets(request).write(out, flexible);
             }
             case DESCRIBE_CONFIGS -> {
                 DescribeConfigsRequest request = DescribeConfigsRequest.read(in, version);

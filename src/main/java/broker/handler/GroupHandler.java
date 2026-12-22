@@ -30,10 +30,11 @@ public final class GroupHandler {
         this.groups = groups;
     }
 
-    /** This broker manages every group. */
+    /** This broker manages every group and transaction. */
     public FindCoordinatorResponse findCoordinator(FindCoordinatorRequest request) {
-        if (request.keyType() != FindCoordinatorRequest.GROUP) {
-            return new FindCoordinatorResponse(ErrorCode.INVALID_REQUEST, "Transactions are not supported", -1, "", -1);
+        if (request.keyType() != FindCoordinatorRequest.GROUP
+                && request.keyType() != FindCoordinatorRequest.TRANSACTION) {
+            return new FindCoordinatorResponse(ErrorCode.INVALID_REQUEST, "Unknown type", -1, "", -1);
         }
         return new FindCoordinatorResponse(ErrorCode.NONE, null, identity.id(), identity.host(), identity.port());
     }

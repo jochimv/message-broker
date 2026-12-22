@@ -1,8 +1,10 @@
 package broker.handler;
 
+import broker.group.TopicPartition;
 import broker.log.InvalidBatchException;
 import broker.log.InvalidSequenceException;
 import broker.log.PartitionLog;
+import broker.log.PartitionLog.TransactionalProducer;
 import broker.protocol.ErrorCode;
 import broker.protocol.ProduceRequest;
 import broker.protocol.ProduceRequest.PartitionData;
@@ -11,6 +13,8 @@ import broker.protocol.ProduceResponse;
 import broker.protocol.ProduceResponse.PartitionResult;
 import broker.protocol.ProduceResponse.TopicResult;
 import broker.topic.PartitionLogs;
+import broker.transaction.TransactionCoordinator;
+import broker.transaction.TransactionCoordinator.Permit;
 import java.io.IOException;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
@@ -25,10 +29,12 @@ public final class ProduceHandler {
 
     private final PartitionLogs logs;
     private final AppendSignal signal;
+    private final TransactionCoordinator transactions;
 
-    public ProduceHandler(PartitionLogs logs, AppendSignal signal) {
+    public ProduceHandler(PartitionLogs logs, AppendSignal signal, TransactionCoordinator transactions) {
         this.logs = logs;
         this.signal = signal;
+        this.transactions = transactions;
     }
 
     /** Returns after the messages are on disk. With a single broker, acks 1 and -1 mean the same. */
@@ -55,12 +61,15 @@ public final class ProduceHandler {
             if (partition.records() == null) {
                 return failed(partition, ErrorCode.CORRUPT_MESSAGE, "There are no batches");
             }
-            if (PartitionLog.transactionalProducer(partition.records()) != null) {
-                return failed(partition, ErrorCode.CORRUPT_MESSAGE, "Transactions are not supported");
+            TransactionalProducer producer = PartitionLog.transactionalProducer(partition.records());
+            if (producer == null) {
+                return append(log, partition);
             }
-            long baseOffset = log.append(partition.records());
-            signal.signal();
-            return new PartitionResult(partition.index(), ErrorCode.NONE, baseOffset, log.startOffset(), null);
+            try (Permit permit = transactions.permitWrite(producer.id(), producer.epoch(),
+                    new TopicPartition(topic, partition.index()))) {
+                return permit.error() == ErrorCode.NONE ? append(log, partition)
+                        : failed(partition, permit.error(), "The producer has no such transaction");
+            }
         } catch (InvalidBatchException e) {
             return failed(partition, ErrorCode.CORRUPT_MESSAGE, e.getMessage());
         } catch (InvalidSequenceException e) {
@@ -75,6 +84,13 @@ public final class ProduceHandler {
             LOG.log(Level.ERROR, "Cannot store messages in " + topic + "-" + partition.index(), e);
             return failed(partition, ErrorCode.STORAGE_ERROR, "The messages could not be stored");
         }
+    }
+
+    private PartitionResult append(PartitionLog log, PartitionData partition)
+            throws InvalidBatchException, InvalidSequenceException, IOException {
+        long baseOffset = log.append(partition.records());
+        signal.signal();
+        return new PartitionResult(partition.index(), ErrorCode.NONE, baseOffset, log.startOffset(), null);
     }
 
     private static PartitionResult failed(PartitionData partition, ErrorCode error, String message) {

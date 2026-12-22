@@ -36,7 +36,7 @@ class ProduceHandlerTest {
         Files.write(dir.resolve("t-2").resolve("00000000000000000000.log"), new byte[100]); // damaged
         Files.createFile(dir.resolve("t-2").resolve("00000000000000000005.log")); // so the first is not the last
         logs = PartitionLogs.open(dir, topics, LogSettings.flushAlways(1_000_000));
-        handler = new ProduceHandler(logs, new AppendSignal());
+        handler = new ProduceHandler(logs, new AppendSignal(), null);
     }
 
     @AfterEach

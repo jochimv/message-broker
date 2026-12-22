@@ -61,13 +61,14 @@ class GroupHandlersTest {
     }
 
     @Test
-    void thisBrokerManagesEveryGroupButNoTransactions() {
+    void thisBrokerManagesEveryGroupAndTransaction() {
         var response = groups.findCoordinator(new FindCoordinatorRequest("g", (byte) 0));
         assertEquals(ErrorCode.NONE, response.error());
         assertEquals("h", response.host());
         assertEquals(9092, response.port());
+        assertEquals(response, groups.findCoordinator(new FindCoordinatorRequest("t", (byte) 1)));
         assertEquals(ErrorCode.INVALID_REQUEST,
-                groups.findCoordinator(new FindCoordinatorRequest("g", (byte) 1)).error());
+                groups.findCoordinator(new FindCoordinatorRequest("g", (byte) 2)).error());
     }
 
     @Test

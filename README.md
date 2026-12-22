@@ -11,6 +11,7 @@ It is a learning project, written from the public protocol documentation. It is 
 - Stores messages from ordinary producers and confirms them once they are on disk
 - Returns them in the same order, from any offset, and lets readers wait for new messages
 - Lets consumers form groups, which share the partitions and remember how far they have read
+- Supports transactions: messages in several partitions, and the position of a reader, count together or not at all
 - Accepts messages without compression and with gzip, snappy, lz4 or zstd
 - Keeps every confirmed message when the process is killed, and removes half-written ones at the next start
 
@@ -92,6 +93,10 @@ to `segment.max.bytes` more than the limits say. A topic can have its own `reten
 | CreateTopics | 2 to 4 |
 | DeleteTopics | 1 to 3 |
 | InitProducerId | 0 to 1 |
+| AddPartitionsToTxn | 0 to 2 |
+| AddOffsetsToTxn | 0 to 2 |
+| EndTxn | 0 to 2 |
+| TxnOffsetCommit | 0 to 3 |
 | DescribeConfigs | 1 to 3 |
 | CreatePartitions | 0 to 1 |
 | DeleteGroups | 0 to 1 |
@@ -101,8 +106,9 @@ to `segment.max.bytes` more than the limits say. A topic can have its own `reten
 
 - There is one server and no replication. If its disk is lost, the messages are lost.
 - Consumer groups have no fixed members (`group.instance.id`).
-- There are no transactions. A producer that retries after a lost connection can store a message twice, unless it
-  numbers its messages (`enable.idempotence`).
+- A producer that retries after a lost connection can store a message twice, unless it numbers its messages
+  (`enable.idempotence`) or uses transactions.
+- Every `transactional.id` is remembered forever, so do not use a new one for each start of a program.
 - By default there are no limits for old messages, so the disk fills up eventually.
 - Looking up an offset by time finds the right batch, not the exact message in it, so a reader can get a few older
   messages first.
@@ -129,6 +135,7 @@ python src/test/python/concurrent_clients.py   # several producers and readers a
 python src/test/python/retention.py            # deletes old messages, and kills the broker meanwhile
 python src/test/python/groups.py               # consumer groups
 python src/test/python/times.py                # finds messages by time
+python src/test/python/transactions.py         # copies messages exactly once, and kills the broker meanwhile
 python src/test/python/crash.py 200            # kills the broker 200 times and checks the data
 ```
 
@@ -143,5 +150,6 @@ python src/test/python/crash.py 200            # kills the broker 200 times and 
 | `broker.protocol` | Reading requests and writing responses, for each version |
 | `broker.handler` | What each request does |
 | `broker.group` | Members and committed offsets of consumer groups |
+| `broker.transaction` | Which transactions are open, and how each one ends |
 | `broker.topic` | The list of topics, and the log of each partition |
 | `broker.log` | Files on disk: segments, search by offset, recovery |

@@ -15,7 +15,7 @@ public record ProduceRequest(short acks, List<TopicData> topics) {
 
     /** Versions 3 to 8 have the same layout. */
     public static ProduceRequest read(ByteReader in) {
-        in.readNullableString(); // transactional ID: transactional batches are refused when they are stored
+        in.readNullableString(); // transactional ID: the batches contain the producer ID, which is enough
         short acks = in.readInt16();
         in.readInt32(); // timeout: there are no other brokers to wait for
         int topicCount = in.readArrayLength();
