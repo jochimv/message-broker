@@ -8,6 +8,7 @@ import broker.handler.BrokerIdentity;
 import broker.handler.ConfigsHandler;
 import broker.handler.CreatePartitionsHandler;
 import broker.handler.CreateTopicsHandler;
+import broker.handler.DeleteRecordsHandler;
 import broker.handler.DeleteTopicsHandler;
 import broker.handler.FetchHandler;
 import broker.handler.GroupAdminHandler;
@@ -31,6 +32,7 @@ import broker.protocol.ByteWriter;
 import broker.protocol.CreatePartitionsRequest;
 import broker.protocol.CreateTopicsRequest;
 import broker.protocol.DeleteGroupsRequest;
+import broker.protocol.DeleteRecordsRequest;
 import broker.protocol.DeleteTopicsRequest;
 import broker.protocol.DescribeConfigsRequest;
 import broker.protocol.DescribeGroupsRequest;
@@ -69,6 +71,7 @@ public final class RequestRouter {
     private final GroupAdminHandler groupAdminHandler;
     private final CreateTopicsHandler createTopicsHandler;
     private final DeleteTopicsHandler deleteTopicsHandler;
+    private final DeleteRecordsHandler deleteRecordsHandler;
     private final CreatePartitionsHandler createPartitionsHandler;
     private final InitProducerIdHandler initProducerIdHandler;
     private final ConfigsHandler configsHandler;
@@ -89,6 +92,7 @@ public final class RequestRouter {
         this.produceHandler = new ProduceHandler(logs, signal, stores.transactions());
         this.fetchHandler = new FetchHandler(logs, signal);
         this.listOffsetsHandler = new ListOffsetsHandler(logs);
+        this.deleteRecordsHandler = new DeleteRecordsHandler(logs);
         this.metadataHandler = new MetadataHandler(identity, topics);
         this.createTopicsHandler = new CreateTopicsHandler(identity, topics);
         this.createPartitionsHandler = new CreatePartitionsHandler(identity, topics);
@@ -235,6 +239,11 @@ public final class RequestRouter {
                 AlterConfigsRequest request = AlterConfigsRequest.read(in);
                 in.expectEnd();
                 configsHandler.alter(request).write(out);
+            }
+            case DELETE_RECORDS -> {
+                DeleteRecordsRequest request = DeleteRecordsRequest.read(in);
+                in.expectEnd();
+                deleteRecordsHandler.handle(request).write(out);
             }
             case CREATE_PARTITIONS -> {
                 CreatePartitionsRequest request = CreatePartitionsRequest.read(in);

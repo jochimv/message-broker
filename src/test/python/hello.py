@@ -30,6 +30,7 @@ EXPECTED = {
     "ApiVersion (18) Versions 0..3",
     "CreateTopics (19) Versions 2..4",
     "DeleteTopics (20) Versions 1..3",
+    "DeleteRecords (21) Versions 0..1",
     "InitProducerId (22) Versions 0..1",
     "AddPartitionsToTxn (24) Versions 0..2",
     "AddOffsetsToTxn (25) Versions 0..2",

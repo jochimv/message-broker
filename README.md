@@ -7,7 +7,7 @@ It is a learning project, written from the public protocol documentation. It is 
 
 ## What it does
 
-- Creates topics with one or more partitions, and deletes them
+- Creates topics with one or more partitions, and deletes them or only their oldest messages
 - Stores messages from ordinary producers and confirms them once they are on disk
 - Returns them in the same order, from any offset, and lets readers wait for new messages
 - Lets consumers form groups, which share the partitions and remember how far they have read.
@@ -94,6 +94,7 @@ to `segment.max.bytes` more than the limits say. A topic can have its own `reten
 | ApiVersions | 0 to 3 |
 | CreateTopics | 2 to 4 |
 | DeleteTopics | 1 to 3 |
+| DeleteRecords | 0 to 1 |
 | InitProducerId | 0 to 1 |
 | AddPartitionsToTxn | 0 to 2 |
 | AddOffsetsToTxn | 0 to 2 |
@@ -130,6 +131,7 @@ pip install -r src/test/python/requirements.txt
 python src/test/python/hello.py                # connects and reads the supported versions
 python src/test/python/topics.py               # creates topics, also across a restart
 python src/test/python/delete.py               # deletes topics in use, and kills the broker meanwhile
+python src/test/python/delete_messages.py      # deletes messages, and kills the broker afterwards
 python src/test/python/messages.py             # 100,000 messages with each compression type
 python src/test/python/concurrent_clients.py   # several producers and readers at the same time
 python src/test/python/retention.py            # deletes old messages, and kills the broker meanwhile

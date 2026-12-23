@@ -18,6 +18,7 @@ public enum ApiKey {
     API_VERSIONS(18, 0, 3, 3),
     CREATE_TOPICS(19, 2, 4),
     DELETE_TOPICS(20, 1, 3),
+    DELETE_RECORDS(21, 0, 1),
     INIT_PRODUCER_ID(22, 0, 1),
     ADD_PARTITIONS_TO_TXN(24, 0, 2),
     ADD_OFFSETS_TO_TXN(25, 0, 2),
