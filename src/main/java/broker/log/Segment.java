@@ -175,8 +175,8 @@ final class Segment implements AutoCloseable {
         index.add(firstOffset, start, latestTimeBefore);
     }
 
-    /** Finds the first batch before the end offset with a message from this time or later, or returns null. */
-    RecordBatch findByTime(long time, long endOffset) throws IOException {
+    /** Finds the first batch between the offsets with a message from this time or later, or returns null. */
+    RecordBatch findByTime(long time, long startOffset, long endOffset) throws IOException {
         long available = size;
         if (latestTime < time) {
             return null;
@@ -187,7 +187,7 @@ final class Segment implements AutoCloseable {
             if (batch.baseOffset() >= endOffset) {
                 return null;
             }
-            if (batch.maxTimestamp() >= time) {
+            if (batch.maxTimestamp() >= time && batch.nextOffset() > startOffset) {
                 return batch;
             }
             position += batch.totalBytes();

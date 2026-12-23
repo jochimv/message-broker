@@ -2,6 +2,7 @@ package broker.log;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -10,6 +11,7 @@ import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -99,6 +101,55 @@ class RetentionTest {
     }
 
     @Test
+    void messagesBeforeAnyOffsetCanBeDeleted() throws Exception {
+        try (PartitionLog log = PartitionLog.open(dir, TWO_PER_FILE)) {
+            for (int i = 0; i < 6; i++) { // two batches of three messages in each file
+                log.append(TestBatches.batch(3, new byte[39], 1000 + i));
+            }
+            log.deleteBefore(0);
+            log.deleteBefore(7); // the second message of the third batch, which starts the second file
+            assertFalse(Files.exists(dir.resolve(Segment.fileName(0))));
+            log.deleteBefore(3); // nothing happens
+            assertStartsInABatch(log);
+            assertThrows(OffsetOutOfRangeException.class, () -> log.deleteBefore(19));
+            assertThrows(OffsetOutOfRangeException.class, () -> log.deleteBefore(-1));
+            assertEquals(0, log.deleteOldMessages(maxBytes(400), 0));
+        }
+        try (PartitionLog log = PartitionLog.open(dir, TWO_PER_FILE)) {
+            assertStartsInABatch(log);
+            log.deleteBefore(9);
+            assertEquals(9, log.findByTime(1002).offset()); // the batch with this time is gone
+            log.deleteBefore(18);
+            assertEquals(0, log.read(18, 1000, true).length);
+            assertNull(log.findByTime(0));
+        }
+        try (PartitionLog log = PartitionLog.open(dir, TWO_PER_FILE)) {
+            assertEquals(18, log.startOffset());
+            assertEquals(18, log.append(TestBatches.batch(1, new byte[39], 2000)));
+            assertEquals(100, log.read(18, 1000, true).length);
+        }
+    }
+
+    private static void assertStartsInABatch(PartitionLog log) throws Exception {
+        assertEquals(7, log.startOffset());
+        assertEquals(18, log.endOffset());
+        assertThrows(OffsetOutOfRangeException.class, () -> log.read(6, 1000, true));
+        assertEquals(6, ByteBuffer.wrap(log.read(7, 1000, true)).getLong(0)); // clients skip message 6
+        assertEquals(7, log.findByTime(0).offset());
+    }
+
+    @Test
+    void logThatEndsBeforeItsStartIsRefused() throws Exception {
+        try (PartitionLog log = PartitionLog.open(dir, TWO_PER_FILE)) {
+            append(log, 4);
+            log.deleteBefore(4);
+        }
+        Path last = dir.resolve(Segment.fileName(2));
+        Files.write(last, Arrays.copyOf(Files.readAllBytes(last), 150));
+        assertThrows(IOException.class, () -> PartitionLog.open(dir, TWO_PER_FILE));
+    }
+
+    @Test
     void crashDuringTheDeletionIsRepaired() throws Exception {
         Path first = dir.resolve(Segment.fileName(0));
         Path second = dir.resolve(Segment.fileName(2));
@@ -175,7 +226,11 @@ class RetentionTest {
             try {
                 for (int i = 0; i < 1500; i++) {
                     append(log, 1);
-                    log.deleteOldMessages(maxBytes(200), 0);
+                    if (i % 2 == 0) {
+                        log.deleteOldMessages(maxBytes(200), 0);
+                    } else {
+                        log.deleteBefore(log.endOffset() - i % 3);
+                    }
                 }
             } finally {
                 done.set(true);
