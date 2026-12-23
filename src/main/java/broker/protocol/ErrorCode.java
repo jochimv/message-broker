@@ -35,7 +35,8 @@ public enum ErrorCode {
     NON_EMPTY_GROUP(68),
     GROUP_ID_NOT_FOUND(69),
     FETCH_SESSION_ID_NOT_FOUND(70),
-    MEMBER_ID_REQUIRED(79);
+    MEMBER_ID_REQUIRED(79),
+    FENCED_INSTANCE_ID(82);
 
     private final short code;
 

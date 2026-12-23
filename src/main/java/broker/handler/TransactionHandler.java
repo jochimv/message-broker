@@ -114,7 +114,7 @@ public final class TransactionHandler {
         }
         try {
             ErrorCode[] result = new ErrorCode[1];
-            ErrorCode membership = group.commit(request.generation(), request.memberId(),
+            ErrorCode membership = group.commit(request.generation(), request.memberId(), null,
                     () -> result[0] = add(request, valid));
             return membership == ErrorCode.NONE ? result[0] : membership;
         } catch (IOException e) {

@@ -12,6 +12,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.BiPredicate;
 
 /**
  * One consumer group. Its members divide the partitions among themselves; this class only makes sure that they
@@ -27,6 +28,9 @@ import java.util.concurrent.locks.ReentrantLock;
  * <p>Every round gets a new generation number, so requests from an earlier round are recognised. There is no
  * background thread: each request first removes the members whose time is up, and requests that wait wake up when
  * the next time limit passes.
+ *
+ * <p>A member can have a fixed name, called instance ID. When a program with such a name starts again, it takes the
+ * place of its predecessor and gets the same partitions, and the others do not notice.
  */
 public final class Group {
     private enum State {
@@ -45,14 +49,16 @@ public final class Group {
         public static final Description EMPTY = new Description(State.EMPTY.publicName, "", "", List.of());
     }
 
-    public record MemberDescription(String id, String clientId, byte[] metadata, byte[] assignment) {
+    /** @param instanceId the fixed name of the member, or null */
+    public record MemberDescription(String id, String instanceId, String clientId, byte[] metadata, byte[] assignment) {
     }
 
     /** A way to divide partitions that a member supports, with data that only the members understand. */
     public record Protocol(String name, byte[] metadata) {
     }
 
-    public record MemberMetadata(String memberId, byte[] metadata) {
+    /** @param instanceId the fixed name of the member, or null */
+    public record MemberMetadata(String memberId, String instanceId, byte[] metadata) {
     }
 
     /** @param members everybody in the group for the leader, and nobody for the others */
@@ -77,6 +83,7 @@ public final class Group {
 
     private static final class Member {
         private final String id;
+        private final String instanceId; // null without a fixed name
         private final String clientId;
         private long sessionNanos;
         private long rebalanceNanos;
@@ -89,9 +96,17 @@ public final class Group {
         private int syncRequestsWaiting;
         private byte[] assignment = new byte[0];
 
-        Member(String id, String clientId) {
+        Member(String id, String instanceId, String clientId) {
             this.id = id;
+            this.instanceId = instanceId;
             this.clientId = clientId;
+        }
+
+        void update(long newSessionNanos, int rebalanceTimeoutMillis, List<Protocol> newProtocols, long now) {
+            sessionNanos = newSessionNanos;
+            rebalanceNanos = TimeUnit.MILLISECONDS.toNanos(rebalanceTimeoutMillis);
+            protocols = newProtocols;
+            touch(now);
         }
 
         void touch(long now) {
@@ -112,12 +127,22 @@ public final class Group {
         }
 
         boolean hasSameProtocols(List<Protocol> others) {
+            return hasSameProtocols(others, Arrays::equals);
+        }
+
+        /** Whether the leader would probably give it the same partitions as with the other protocols. */
+        boolean hasSameNeeds(List<Protocol> others) {
+            return hasSameProtocols(others, (metadata, other) -> Arrays.equals(metadata, other)
+                    || ConsumerSubscription.hasSameTopics(metadata, other));
+        }
+
+        private boolean hasSameProtocols(List<Protocol> others, BiPredicate<byte[], byte[]> sameMetadata) {
             if (protocols.size() != others.size()) {
                 return false;
             }
             for (int i = 0; i < others.size(); i++) {
                 if (!protocols.get(i).name().equals(others.get(i).name())
-                        || !Arrays.equals(protocols.get(i).metadata(), others.get(i).metadata())) {
+                        || !sameMetadata.test(protocols.get(i).metadata(), others.get(i).metadata())) {
                     return false;
                 }
             }
@@ -141,29 +166,47 @@ public final class Group {
     /**
      * Joins the group and waits until the round is complete.
      *
-     * @param memberId empty for a new member
+     * @param memberId empty for a new member, and for a program with a fixed name that starts again
+     * @param instanceId the fixed name of the member, or null
      * @param reserveId whether a new member first only gets an ID and has to join again with it. That way a client
      *     that lost the connection does not leave an unknown member behind.
      */
-    public JoinResult join(String memberId, String clientId, boolean reserveId, int sessionTimeoutMillis,
-            int rebalanceTimeoutMillis, String type, List<Protocol> protocols) throws InterruptedException {
+    public JoinResult join(String memberId, String instanceId, String clientId, boolean reserveId,
+            int sessionTimeoutMillis, int rebalanceTimeoutMillis, String type, List<Protocol> protocols)
+            throws InterruptedException {
         lock.lock();
         try {
             long now = System.nanoTime();
             removeExpired(now);
             long sessionNanos = TimeUnit.MILLISECONDS.toNanos(sessionTimeoutMillis);
             String id = memberId;
+            Member predecessor = null;
             if (id.isEmpty()) {
                 id = clientId + "-" + UUID.randomUUID();
-                if (reserveId) {
+                predecessor = findInstance(instanceId);
+                if (reserveId && instanceId == null) {
                     reservedIds.put(id, now + sessionNanos);
                     return JoinResult.failed(ErrorCode.MEMBER_ID_REQUIRED, id);
                 }
-            } else if (!members.containsKey(id) && reservedIds.remove(id) == null) {
-                return JoinResult.failed(ErrorCode.UNKNOWN_MEMBER_ID, id);
+            } else if (instanceId != null || reservedIds.remove(id) == null) {
+                ErrorCode error = checkIdentity(id, instanceId);
+                if (error != ErrorCode.NONE) {
+                    return JoinResult.failed(error, id);
+                }
             }
-            if (!fitsTheOthers(id, type, protocols)) {
+            if (!fitsTheOthers(predecessor == null ? id : predecessor.id, type, protocols)) {
                 return JoinResult.failed(ErrorCode.INCONSISTENT_GROUP_PROTOCOL, id);
+            }
+            if (predecessor != null) {
+                String knownLeaderId = leaderId;
+                replace(predecessor, id, clientId).update(sessionNanos, rebalanceTimeoutMillis, protocols, now);
+                if (state == State.STABLE && predecessor.hasSameNeeds(protocols)) {
+                    // If it was the leader, it learns the old ID. So it does not divide the partitions again.
+                    return new JoinResult(ErrorCode.NONE, generation, protocolName, knownLeaderId, id, List.of());
+                }
+                if (state != State.JOINING) {
+                    startRound(now);
+                }
             }
 
             Member member = members.get(id);
@@ -174,13 +217,10 @@ public final class Group {
                 return resultFor(member); // the earlier answer probably got lost
             }
             if (member == null) {
-                member = new Member(id, clientId);
+                member = new Member(id, instanceId, clientId);
                 members.put(id, member);
             }
-            member.sessionNanos = sessionNanos;
-            member.rebalanceNanos = TimeUnit.MILLISECONDS.toNanos(rebalanceTimeoutMillis);
-            member.protocols = protocols;
-            member.touch(now);
+            member.update(sessionNanos, rebalanceTimeoutMillis, protocols, now);
             protocolType = type;
             if (state != State.JOINING) {
                 startRound(now);
@@ -200,13 +240,13 @@ public final class Group {
     /**
      * Returns the partitions of this member. The leader passes the partitions of everybody; the others wait for it.
      */
-    public SyncResult sync(int memberGeneration, String memberId, Map<String, byte[]> assignments)
-            throws InterruptedException {
+    public SyncResult sync(int memberGeneration, String memberId, String instanceId,
+            Map<String, byte[]> assignments) throws InterruptedException {
         lock.lock();
         try {
             long now = System.nanoTime();
             removeExpired(now);
-            ErrorCode error = check(memberGeneration, memberId);
+            ErrorCode error = check(memberGeneration, memberId, instanceId);
             if (error != ErrorCode.NONE) {
                 return SyncResult.failed(error);
             }
@@ -229,6 +269,9 @@ public final class Group {
                 member.syncRequestsWaiting--;
                 member.touch(System.nanoTime());
             }
+            if (checkIdentity(memberId, instanceId) == ErrorCode.FENCED_INSTANCE_ID) {
+                return SyncResult.failed(ErrorCode.FENCED_INSTANCE_ID);
+            }
             if (state != State.STABLE || generation != memberGeneration || members.get(memberId) != member) {
                 return SyncResult.failed(ErrorCode.REBALANCE_IN_PROGRESS);
             }
@@ -239,7 +282,7 @@ public final class Group {
     }
 
     /** Shows that the member is alive, and tells it when it has to join again. */
-    public ErrorCode heartbeat(int memberGeneration, String memberId) {
+    public ErrorCode heartbeat(int memberGeneration, String memberId, String instanceId) {
         lock.lock();
         try {
             long now = System.nanoTime();
@@ -248,13 +291,14 @@ public final class Group {
             if (member != null) {
                 member.touch(now);
             }
-            return check(memberGeneration, memberId);
+            return check(memberGeneration, memberId, instanceId);
         } finally {
             lock.unlock();
         }
     }
 
-    public ErrorCode leave(String memberId) {
+    /** @param memberId can be empty for a member with a fixed name, so that others can remove it */
+    public ErrorCode leave(String memberId, String instanceId) {
         lock.lock();
         try {
             long now = System.nanoTime();
@@ -262,10 +306,13 @@ public final class Group {
             if (reservedIds.remove(memberId) != null) {
                 return ErrorCode.NONE;
             }
-            if (!members.containsKey(memberId)) {
-                return ErrorCode.UNKNOWN_MEMBER_ID;
+            Member named = findInstance(instanceId);
+            String id = memberId.isEmpty() && named != null ? named.id : memberId;
+            ErrorCode error = checkIdentity(id, instanceId);
+            if (error != ErrorCode.NONE) {
+                return error;
             }
-            remove(memberId, now);
+            remove(id, now);
             return ErrorCode.NONE;
         } finally {
             lock.unlock();
@@ -278,7 +325,8 @@ public final class Group {
      *
      * @param memberGeneration negative, with an empty member ID, for a consumer that does not take part in groups
      */
-    public ErrorCode commit(int memberGeneration, String memberId, CommitAction action) throws IOException {
+    public ErrorCode commit(int memberGeneration, String memberId, String instanceId, CommitAction action)
+            throws IOException {
         lock.lock();
         try {
             long now = System.nanoTime();
@@ -288,7 +336,7 @@ public final class Group {
                     return ErrorCode.UNKNOWN_MEMBER_ID;
                 }
             } else {
-                ErrorCode error = check(memberGeneration, memberId);
+                ErrorCode error = check(memberGeneration, memberId, instanceId);
                 boolean lastChance = error == ErrorCode.REBALANCE_IN_PROGRESS;
                 if (error != ErrorCode.NONE && !lastChance) {
                     return error;
@@ -326,7 +374,7 @@ public final class Group {
             removeExpired(System.nanoTime());
             boolean agreed = state == State.SYNCING || state == State.STABLE;
             return new Description(state.publicName, protocolType, agreed ? protocolName : "", members.values().stream()
-                    .map(member -> new MemberDescription(member.id, member.clientId,
+                    .map(member -> new MemberDescription(member.id, member.instanceId, member.clientId,
                             agreed ? member.metadataFor(protocolName) : new byte[0], member.assignment))
                     .toList());
         } finally {
@@ -334,9 +382,42 @@ public final class Group {
         }
     }
 
-    private ErrorCode check(int memberGeneration, String memberId) {
-        if (!members.containsKey(memberId)) {
+    /** Returns the member with this fixed name, or null. */
+    private Member findInstance(String instanceId) {
+        return instanceId == null ? null : members.values().stream()
+                .filter(member -> instanceId.equals(member.instanceId)).findFirst().orElse(null);
+    }
+
+    /** A program that was replaced by another one with the same fixed name learns that it has to stop. */
+    private ErrorCode checkIdentity(String memberId, String instanceId) {
+        if (instanceId == null) {
+            return members.containsKey(memberId) ? ErrorCode.NONE : ErrorCode.UNKNOWN_MEMBER_ID;
+        }
+        Member named = findInstance(instanceId);
+        if (named == null) {
             return ErrorCode.UNKNOWN_MEMBER_ID;
+        }
+        return named.id.equals(memberId) ? ErrorCode.NONE : ErrorCode.FENCED_INSTANCE_ID;
+    }
+
+    /** The successor keeps the assignment, and the place of the leader. */
+    private Member replace(Member predecessor, String id, String clientId) {
+        members.remove(predecessor.id);
+        predecessor.joinResult = JoinResult.failed(ErrorCode.FENCED_INSTANCE_ID, predecessor.id); // if it waits
+        Member successor = new Member(id, predecessor.instanceId, clientId);
+        successor.assignment = predecessor.assignment;
+        members.put(id, successor);
+        if (leaderId.equals(predecessor.id)) {
+            leaderId = id;
+        }
+        changed.signalAll();
+        return successor;
+    }
+
+    private ErrorCode check(int memberGeneration, String memberId, String instanceId) {
+        ErrorCode identity = checkIdentity(memberId, instanceId);
+        if (identity != ErrorCode.NONE) {
+            return identity;
         }
         if (memberGeneration != generation) {
             return ErrorCode.ILLEGAL_GENERATION;
@@ -409,7 +490,7 @@ public final class Group {
         List<MemberMetadata> all = new ArrayList<>();
         if (member.id.equals(leaderId)) {
             for (Member each : members.values()) {
-                all.add(new MemberMetadata(each.id, each.metadataFor(protocolName)));
+                all.add(new MemberMetadata(each.id, each.instanceId, each.metadataFor(protocolName)));
             }
         }
         return new JoinResult(ErrorCode.NONE, generation, protocolName, leaderId, member.id, all);
