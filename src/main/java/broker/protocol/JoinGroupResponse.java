@@ -6,7 +6,8 @@ import java.util.List;
 public record JoinGroupResponse(ErrorCode error, int generation, String protocol, String leaderId, String memberId,
         List<Member> members) {
 
-    public record Member(String memberId, byte[] metadata) {
+    /** @param instanceId the fixed name of the member, or null */
+    public record Member(String memberId, String instanceId, byte[] metadata) {
     }
 
     public static JoinGroupResponse failed(ErrorCode error, String memberId) {
@@ -25,6 +26,9 @@ public record JoinGroupResponse(ErrorCode error, int generation, String protocol
         out.writeInt32(members.size());
         for (Member member : members) {
             out.writeString(member.memberId());
+            if (version >= 5) {
+                out.writeNullableString(member.instanceId());
+            }
             out.writeBytes(member.metadata());
         }
     }

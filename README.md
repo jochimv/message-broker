@@ -10,7 +10,8 @@ It is a learning project, written from the public protocol documentation. It is 
 - Creates topics with one or more partitions, and deletes them
 - Stores messages from ordinary producers and confirms them once they are on disk
 - Returns them in the same order, from any offset, and lets readers wait for new messages
-- Lets consumers form groups, which share the partitions and remember how far they have read
+- Lets consumers form groups, which share the partitions and remember how far they have read.
+  Members with a fixed name (`group.instance.id`) can restart without disturbing the others
 - Supports transactions: messages in several partitions, and the position of a reader, count together or not at all
 - Accepts messages without compression and with gzip, snappy, lz4 or zstd
 - Keeps every confirmed message when the process is killed, and removes half-written ones at the next start
@@ -81,13 +82,13 @@ to `segment.max.bytes` more than the limits say. A topic can have its own `reten
 | Fetch | 4 to 11 |
 | ListOffsets | 1 to 5 |
 | Metadata | 1 to 8 |
-| OffsetCommit | 2 to 6 |
+| OffsetCommit | 2 to 7 |
 | OffsetFetch | 1 to 5 |
 | FindCoordinator | 0 to 2 |
-| JoinGroup | 0 to 4 |
-| Heartbeat | 0 to 2 |
-| LeaveGroup | 0 to 2 |
-| SyncGroup | 0 to 2 |
+| JoinGroup | 0 to 5 |
+| Heartbeat | 0 to 3 |
+| LeaveGroup | 0 to 3 |
+| SyncGroup | 0 to 3 |
 | DescribeGroups | 0 to 4 |
 | ListGroups | 0 to 2 |
 | ApiVersions | 0 to 3 |
@@ -106,7 +107,6 @@ to `segment.max.bytes` more than the limits say. A topic can have its own `reten
 ## Limitations
 
 - There is one server and no replication. If its disk is lost, the messages are lost.
-- Consumer groups have no fixed members (`group.instance.id`).
 - A producer that retries after a lost connection can store a message twice, unless it numbers its messages
   (`enable.idempotence`) or uses transactions.
 - By default there are no limits for old messages, so the disk fills up eventually.

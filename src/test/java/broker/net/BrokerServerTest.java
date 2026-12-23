@@ -32,8 +32,8 @@ class BrokerServerTest {
     private static final ConnectionLimits LIMITS = new ConnectionLimits(1000, MAX_CONNECTIONS, IDLE_MILLIS);
     /** The supported list: entry count, then key, minimum and maximum version of each entry. */
     private static final String APIS = ("00000019 0000 0003 0008 0001 0004 000b 0002 0001 0005 0003 0001 0008 "
-            + "0008 0002 0006 0009 0001 0005 000a 0000 0002 000b 0000 0004 "
-            + "000c 0000 0002 000d 0000 0002 000e 0000 0002 000f 0000 0004 0010 0000 0002 "
+            + "0008 0002 0007 0009 0001 0005 000a 0000 0002 000b 0000 0005 "
+            + "000c 0000 0003 000d 0000 0003 000e 0000 0003 000f 0000 0004 0010 0000 0002 "
             + "0012 0000 0003 0013 0002 0004 0014 0001 0003 0016 0000 0001 0018 0000 0002 0019 0000 0002 "
             + "001a 0000 0002 001c 0000 0003 0020 0001 0003 0025 0000 0001 "
             + "002a 0000 0001 002c 0000 0000").replace(" ", "");

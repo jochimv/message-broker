@@ -118,7 +118,7 @@ class TransactionHandlerTest {
     void onlyMembersOfAGroupCommitItsOffsets() {
         add("t", 0);
         TxnOffsetCommitRequest request = new TxnOffsetCommitRequest("tx", "g", producer.producerId(),
-                producer.producerEpoch(), 1, "stranger", List.of(new TopicCommit("t",
+                producer.producerEpoch(), 1, "stranger", null, List.of(new TopicCommit("t",
                         List.of(new PartitionCommit(0, 5, null)))));
         assertEquals(ErrorCode.UNKNOWN_MEMBER_ID,
                 handler().commitOffsets(request).topics().get(0).partitions().get(0).error());
@@ -142,13 +142,13 @@ class TransactionHandlerTest {
         for (short version = 0; version <= 2; version++) {
             in = Hex.reader("0001 78 0001 67 " + producerHex + "00000001 0001 74 00000001 00000001 0000000000000005 "
                     + (version == 2 ? "00000000 " : "") + "0001 6d");
-            assertEquals(new TxnOffsetCommitRequest("x", "g", 7, (short) 2, -1, "", commits),
+            assertEquals(new TxnOffsetCommitRequest("x", "g", 7, (short) 2, -1, "", null, commits),
                     TxnOffsetCommitRequest.read(in, version));
             in.expectEnd();
         }
-        in = Hex.reader("02 78 02 67 " + producerHex + "00000003 02 6d 00 02 02 74 02 00000001 0000000000000005 "
+        in = Hex.reader("02 78 02 67 " + producerHex + "00000003 02 6d 02 69 02 02 74 02 00000001 0000000000000005 "
                 + "00000000 02 6d 00 00 00");
-        assertEquals(new TxnOffsetCommitRequest("x", "g", 7, (short) 2, 3, "m", commits),
+        assertEquals(new TxnOffsetCommitRequest("x", "g", 7, (short) 2, 3, "m", "i", commits),
                 TxnOffsetCommitRequest.read(in, (short) 3));
         in.expectEnd();
     }
@@ -183,7 +183,7 @@ class TransactionHandlerTest {
 
     private ErrorCode commitOffset(String topic, int partition, long offset) {
         return handler().commitOffsets(new TxnOffsetCommitRequest("tx", "g", producer.producerId(),
-                        producer.producerEpoch(), -1, "",
+                        producer.producerEpoch(), -1, "", null,
                         List.of(new TopicCommit(topic, List.of(new PartitionCommit(partition, offset, null))))))
                 .topics().get(0).partitions().get(0).error();
     }

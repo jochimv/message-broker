@@ -3,8 +3,12 @@ package broker.protocol;
 import java.util.ArrayList;
 import java.util.List;
 
-/** @param generation -1, with an empty member ID, for a consumer that does not take part in a group */
-public record OffsetCommitRequest(String groupId, int generation, String memberId, List<TopicCommit> topics) {
+/**
+ * @param generation -1, with an empty member ID, for a consumer that does not take part in a group
+ * @param instanceId the fixed name of the member, or null
+ */
+public record OffsetCommitRequest(String groupId, int generation, String memberId, String instanceId,
+        List<TopicCommit> topics) {
 
     public record TopicCommit(String name, List<PartitionCommit> partitions) {
     }
@@ -16,6 +20,7 @@ public record OffsetCommitRequest(String groupId, int generation, String memberI
         String groupId = in.readString();
         int generation = in.readInt32();
         String memberId = in.readString();
+        String instanceId = version >= 7 ? in.readNullableString() : null;
         if (version <= 4) {
             in.readInt64(); // retention time: offsets are kept forever
         }
@@ -35,6 +40,6 @@ public record OffsetCommitRequest(String groupId, int generation, String memberI
             }
             topics.add(new TopicCommit(name, partitions));
         }
-        return new OffsetCommitRequest(groupId, generation, memberId, topics);
+        return new OffsetCommitRequest(groupId, generation, memberId, instanceId, topics);
     }
 }

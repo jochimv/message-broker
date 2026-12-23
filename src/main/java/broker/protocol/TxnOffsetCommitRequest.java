@@ -9,9 +9,10 @@ import java.util.List;
  * Commits offsets together with a transaction.
  *
  * @param generation -1, with an empty member ID, if the client did not say which group member it is
+ * @param instanceId the fixed name of the member, or null
  */
 public record TxnOffsetCommitRequest(String transactionalId, String groupId, long producerId, short producerEpoch,
-        int generation, String memberId, List<TopicCommit> topics) {
+        int generation, String memberId, String instanceId, List<TopicCommit> topics) {
     private static final short FIRST_FLEXIBLE_VERSION = 3;
 
     public static TxnOffsetCommitRequest read(ByteReader in, short version) {
@@ -22,10 +23,11 @@ public record TxnOffsetCommitRequest(String transactionalId, String groupId, lon
         short producerEpoch = in.readInt16();
         int generation = -1;
         String memberId = "";
+        String instanceId = null;
         if (flexible) {
             generation = in.readInt32();
             memberId = in.readCompactString();
-            in.readCompactNullableString(); // fixed member name: not supported
+            instanceId = in.readCompactNullableString();
         }
         int topicCount = readLength(in, flexible);
         List<TopicCommit> topics = new ArrayList<>();
@@ -48,7 +50,7 @@ public record TxnOffsetCommitRequest(String transactionalId, String groupId, lon
         }
         endStructure(in, flexible);
         return new TxnOffsetCommitRequest(transactionalId, groupId, producerId, producerEpoch, generation, memberId,
-                topics);
+                instanceId, topics);
     }
 
     private static String readString(ByteReader in, boolean flexible) {

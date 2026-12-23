@@ -1,9 +1,10 @@
 package broker.protocol;
 
-public record HeartbeatRequest(String groupId, int generation, String memberId) {
+/** @param instanceId the fixed name of the member, or null */
+public record HeartbeatRequest(String groupId, int generation, String memberId, String instanceId) {
 
-    /** Versions 0 to 2 have the same layout. */
-    public static HeartbeatRequest read(ByteReader in) {
-        return new HeartbeatRequest(in.readString(), in.readInt32(), in.readString());
+    public static HeartbeatRequest read(ByteReader in, short version) {
+        return new HeartbeatRequest(in.readString(), in.readInt32(), in.readString(),
+                version >= 3 ? in.readNullableString() : null);
     }
 }

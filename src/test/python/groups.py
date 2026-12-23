@@ -21,6 +21,7 @@ class Member:
     def __init__(self, address, topic, group="group", **options):
         self.numbers = []
         self.partitions = set()
+        self.changes = 0
         self.consumer = Consumer({
             "bootstrap.servers": address, "group.id": group, "auto.offset.reset": "earliest",
             "enable.auto.commit": False, "session.timeout.ms": SESSION_MS, "heartbeat.interval.ms": 300} | options)
@@ -28,9 +29,11 @@ class Member:
                                 on_lost=self._on_revoke)
 
     def _on_assign(self, _, partitions):
+        self.changes += 1
         self.partitions |= {p.partition for p in partitions}  # some strategies only report added ones
 
     def _on_revoke(self, _, partitions):
+        self.changes += 1
         self.partitions -= {p.partition for p in partitions}
 
     def poll(self):
@@ -129,6 +132,47 @@ def check_consumer_that_stops_polling_is_replaced(address):
     silent.close()
 
 
+def check_restart_with_a_fixed_name(address):
+    """The others keep their partitions and do not even notice, also if the leader restarts."""
+    create_topic(address, "fixed")
+    names = ["first", "second", "third"]
+    members = {n: Member(address, "fixed", "fixed", **{"group.instance.id": n}) for n in names}
+    poll_until(members.values(), lambda: all(len(m.partitions) == 1 for m in members.values()), "all get a share")
+    sent = 0
+    received = []
+    for name in names:
+        before = {n: (m.partitions.copy(), m.changes) for n, m in members.items()}
+        members[name].close()
+        received += members[name].numbers
+        members[name] = Member(address, "fixed", "fixed", **{"group.instance.id": name})
+        poll_until(members.values(), lambda: members[name].partitions, "the restarted consumer gets its share")
+        check_equal(members[name].partitions, before[name][0], "partitions of the restarted consumer")
+        send(address, "fixed", range(sent, sent + 30))
+        sent += 30
+        poll_until(members.values(), lambda: sum(len(m.numbers) for m in members.values()) + len(received) >= sent,
+                   "all read")
+        for other in set(names) - {name}:
+            check_equal((members[other].partitions, members[other].changes), before[other], f"what {other} noticed")
+    admin = AdminClient({"bootstrap.servers": address})
+    shown = admin.describe_consumer_groups(["fixed"], request_timeout=10)["fixed"].result()
+    check_equal(sorted(m.group_instance_id for m in shown.members), names, "names that are shown")
+
+    duplicate = Member(address, "fixed", "fixed", **{"group.instance.id": "third"})
+    fenced = False
+    deadline = time.monotonic() + 10
+    while not fenced:
+        if time.monotonic() > deadline:
+            raise AssertionError("the replaced consumer was not told")
+        duplicate.poll()
+        message = members["third"].consumer.poll(0.02)
+        fenced = message is not None and message.error() and message.error().code() == KafkaError._FATAL
+    received += members.pop("third").numbers
+    for member in [*members.values(), duplicate]:
+        member.close()
+        received += member.numbers
+    check_equal(sorted(received), list(range(sent)), "every message is read exactly once")
+
+
 def check_groups_are_shown(address):
     admin = AdminClient({"bootstrap.servers": address})
     listed = {g.group_id for g in admin.list_consumer_groups(request_timeout=10).result().valid}
@@ -164,6 +208,7 @@ def main():
             for strategy in ("range", "roundrobin", "cooperative-sticky"):
                 check_sharing(broker.address, strategy)
             check_consumer_that_stops_polling_is_replaced(broker.address)
+            check_restart_with_a_fixed_name(broker.address)
             check_groups_are_shown(broker.address)
             create_topic(broker.address, "restart")
             send(broker.address, "restart", range(30))

@@ -13,6 +13,7 @@ import broker.protocol.HeartbeatRequest;
 import broker.protocol.JoinGroupRequest;
 import broker.protocol.JoinGroupResponse;
 import broker.protocol.LeaveGroupRequest;
+import broker.protocol.LeaveGroupResponse;
 import broker.protocol.SyncGroupRequest;
 import broker.protocol.SyncGroupResponse;
 
@@ -56,12 +57,13 @@ public final class GroupHandler {
         idPrefix = idPrefix.substring(0, Math.min(idPrefix.length(), MAX_CLIENT_ID_IN_MEMBER_ID));
         int rebalanceMillis = Math.clamp(request.rebalanceTimeoutMillis(), 0, MAX_SESSION_MILLIS);
         try {
-            JoinResult result = groups.findOrCreate(request.groupId()).join(request.memberId(), null, idPrefix, reserveId,
-                    request.sessionTimeoutMillis(), rebalanceMillis, request.protocolType(),
+            JoinResult result = groups.findOrCreate(request.groupId()).join(request.memberId(), request.instanceId(), idPrefix,
+                    reserveId, request.sessionTimeoutMillis(), rebalanceMillis, request.protocolType(),
                     request.protocols().stream().map(p -> new Protocol(p.name(), p.metadata())).toList());
             return new JoinGroupResponse(result.error(), result.generation(), result.protocol(), result.leaderId(),
                     result.memberId(), result.members().stream()
-                            .map(member -> new JoinGroupResponse.Member(member.memberId(), member.metadata()))
+                            .map(member -> new JoinGroupResponse.Member(member.memberId(), member.instanceId(),
+                                    member.metadata()))
                             .toList());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -76,7 +78,8 @@ public final class GroupHandler {
             return SyncGroupResponse.failed(ErrorCode.UNKNOWN_MEMBER_ID);
         }
         try {
-            SyncResult result = group.sync(request.generation(), request.memberId(), null, request.assignments());
+            SyncResult result = group.sync(request.generation(), request.memberId(), request.instanceId(),
+                    request.assignments());
             return new SyncGroupResponse(result.error(), result.assignment());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -86,12 +89,15 @@ public final class GroupHandler {
 
     public ErrorOnlyResponse heartbeat(HeartbeatRequest request) {
         Group group = groups.find(request.groupId());
-        return new ErrorOnlyResponse(group == null
-                ? ErrorCode.UNKNOWN_MEMBER_ID : group.heartbeat(request.generation(), request.memberId(), null));
+        return new ErrorOnlyResponse(group == null ? ErrorCode.UNKNOWN_MEMBER_ID
+                : group.heartbeat(request.generation(), request.memberId(), request.instanceId()));
     }
 
-    public ErrorOnlyResponse leave(LeaveGroupRequest request) {
+    public LeaveGroupResponse leave(LeaveGroupRequest request) {
         Group group = groups.find(request.groupId());
-        return new ErrorOnlyResponse(group == null ? ErrorCode.UNKNOWN_MEMBER_ID : group.leave(request.memberId(), null));
+        return new LeaveGroupResponse(request.members().stream()
+                .map(member -> new LeaveGroupResponse.Result(member, group == null ? ErrorCode.UNKNOWN_MEMBER_ID
+                        : group.leave(member.memberId(), member.instanceId())))
+                .toList());
     }
 }

@@ -72,7 +72,7 @@ class RandomRequestsTest {
         switch (api) {
             case FETCH -> FetchRequest.read(in, version);
             case JOIN_GROUP -> JoinGroupRequest.read(in, version);
-            default -> SyncGroupRequest.read(in);
+            default -> SyncGroupRequest.read(in, version);
         }
     }
 

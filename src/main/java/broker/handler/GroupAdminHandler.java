@@ -54,8 +54,8 @@ public final class GroupAdminHandler {
             boolean exists = !group.members().isEmpty() || !offsets.findAll(id).isEmpty();
             return new DescribedGroup(id, exists ? group.state() : NOT_FOUND, group.protocolType(), group.protocol(),
                     group.members().stream()
-                            .map(member -> new Member(member.id(), member.clientId(), member.metadata(),
-                                    member.assignment()))
+                            .map(member -> new Member(member.id(), member.instanceId(), member.clientId(),
+                                    member.metadata(), member.assignment()))
                             .toList());
         }).toList());
     }

@@ -15,6 +15,7 @@ import broker.protocol.HeartbeatRequest;
 import broker.protocol.JoinGroupRequest;
 import broker.protocol.JoinGroupResponse;
 import broker.protocol.LeaveGroupRequest;
+import broker.protocol.LeaveGroupRequest.Leaving;
 import broker.protocol.ListGroupsResponse.ListedGroup;
 import broker.protocol.OffsetCommitRequest;
 import broker.protocol.OffsetCommitRequest.PartitionCommit;
@@ -78,7 +79,7 @@ class GroupHandlersTest {
 
         String member = join("g", 6000, "client").memberId();
         assertEquals("CompletingRebalance", describe("g").state());
-        groups.sync(new SyncGroupRequest("g", 1, member, Map.of(member, new byte[] {1, 2})));
+        groups.sync(new SyncGroupRequest("g", 1, member, null, Map.of(member, new byte[] {1, 2})));
         DescribedGroup stable = describe("g");
         assertEquals("Stable", stable.state());
         assertEquals("consumer", stable.protocolType());
@@ -92,7 +93,7 @@ class GroupHandlersTest {
                 admin.list().groups());
         assertEquals("Empty", describe("offsets-only").state());
 
-        groups.leave(new LeaveGroupRequest("g", member));
+        leave(member);
         assertEquals("Dead", describe("g").state());
         assertEquals(List.of(new ListedGroup("offsets-only", "")), admin.list().groups());
     }
@@ -102,7 +103,7 @@ class GroupHandlersTest {
         commit("g", -1, "", new PartitionCommit(0, 5, null));
         String member = join("g", 6000, null).memberId();
         assertEquals(ErrorCode.NON_EMPTY_GROUP, delete("g"));
-        groups.leave(new LeaveGroupRequest("g", member));
+        leave(member);
         assertEquals(ErrorCode.NONE, delete("g"));
         assertEquals(ErrorCode.GROUP_ID_NOT_FOUND, delete("g"));
         assertEquals(ErrorCode.GROUP_ID_NOT_FOUND, delete("missing"));
@@ -114,6 +115,10 @@ class GroupHandlersTest {
 
     private ErrorCode delete(String group) {
         return admin.delete(new DeleteGroupsRequest(List.of(group))).groups().get(0).error();
+    }
+
+    private ErrorCode leave(String member) {
+        return groups.leave(new LeaveGroupRequest("g", List.of(new Leaving(member, null)))).members().get(0).error();
     }
 
     private DescribedGroup describe(String group) {
@@ -135,9 +140,9 @@ class GroupHandlersTest {
 
     @Test
     void groupsNobodyJoinedHaveNoMembers() {
-        assertEquals(ErrorCode.UNKNOWN_MEMBER_ID, groups.heartbeat(new HeartbeatRequest("g", 1, "m")).error());
-        assertEquals(ErrorCode.UNKNOWN_MEMBER_ID, groups.leave(new LeaveGroupRequest("g", "m")).error());
-        assertEquals(ErrorCode.UNKNOWN_MEMBER_ID, groups.sync(new SyncGroupRequest("g", 1, "m", Map.of())).error());
+        assertEquals(ErrorCode.UNKNOWN_MEMBER_ID, groups.heartbeat(new HeartbeatRequest("g", 1, "m", null)).error());
+        assertEquals(ErrorCode.UNKNOWN_MEMBER_ID, leave("m"));
+        assertEquals(ErrorCode.UNKNOWN_MEMBER_ID, groups.sync(new SyncGroupRequest("g", 1, "m", null, Map.of())).error());
     }
 
     @Test
@@ -163,7 +168,7 @@ class GroupHandlersTest {
     @Test
     void onlyMembersCommitWhileAGroupIsActive() {
         JoinGroupResponse member = join("g", 6000, "c");
-        groups.sync(new SyncGroupRequest("g", 1, member.memberId(), Map.of()));
+        groups.sync(new SyncGroupRequest("g", 1, member.memberId(), null, Map.of()));
         assertEquals(List.of(ErrorCode.UNKNOWN_MEMBER_ID), commit("g", -1, "", new PartitionCommit(0, 5, null)));
         assertEquals(List.of(ErrorCode.ILLEGAL_GENERATION),
                 commit("g", 9, member.memberId(), new PartitionCommit(0, 5, null)));
@@ -172,12 +177,12 @@ class GroupHandlersTest {
     }
 
     private JoinGroupResponse join(String group, int sessionMillis, String clientId) {
-        return groups.join(new JoinGroupRequest(group, sessionMillis, 1000, "", "consumer",
+        return groups.join(new JoinGroupRequest(group, sessionMillis, 1000, "", null, "consumer",
                 List.of(new JoinGroupRequest.Protocol("range", new byte[0]))), clientId, false);
     }
 
     private List<ErrorCode> commit(String group, int generation, String member, PartitionCommit... partitions) {
-        return offsets.commit(new OffsetCommitRequest(group, generation, member,
+        return offsets.commit(new OffsetCommitRequest(group, generation, member, null,
                         List.of(new TopicCommit("t", List.of(partitions)))))
                 .topics().get(0).partitions().stream().map(OffsetCommitResponse.PartitionResult::error).toList();
     }

@@ -1,6 +1,6 @@
 package broker.protocol;
 
-/** The response to Heartbeat and LeaveGroup, versions 0 to 2. */
+/** A response with nothing but an error code, for example to Heartbeat. */
 public record ErrorOnlyResponse(ErrorCode error) {
 
     public void write(ByteWriter out, short version) {

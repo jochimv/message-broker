@@ -169,17 +169,17 @@ public final class RequestRouter {
                 groupHandler.join(request, clientId, version >= 4).write(out, version);
             }
             case HEARTBEAT -> {
-                HeartbeatRequest request = HeartbeatRequest.read(in);
+                HeartbeatRequest request = HeartbeatRequest.read(in, version);
                 in.expectEnd();
                 groupHandler.heartbeat(request).write(out, version);
             }
             case LEAVE_GROUP -> {
-                LeaveGroupRequest request = LeaveGroupRequest.read(in);
+                LeaveGroupRequest request = LeaveGroupRequest.read(in, version);
                 in.expectEnd();
                 groupHandler.leave(request).write(out, version);
             }
             case SYNC_GROUP -> {
-                SyncGroupRequest request = SyncGroupRequest.read(in);
+                SyncGroupRequest request = SyncGroupRequest.read(in, version);
                 in.expectEnd();
                 groupHandler.sync(request).write(out, version);
             }

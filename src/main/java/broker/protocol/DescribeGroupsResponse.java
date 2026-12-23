@@ -9,7 +9,7 @@ public record DescribeGroupsResponse(List<DescribedGroup> groups) {
             List<Member> members) {
     }
 
-    public record Member(String id, String clientId, byte[] metadata, byte[] assignment) {
+    public record Member(String id, String instanceId, String clientId, byte[] metadata, byte[] assignment) {
     }
 
     public void write(ByteWriter out, short version) {
@@ -27,7 +27,7 @@ public record DescribeGroupsResponse(List<DescribedGroup> groups) {
             for (Member member : group.members()) {
                 out.writeString(member.id());
                 if (version >= 4) {
-                    out.writeNullableString(null); // fixed member name: not supported
+                    out.writeNullableString(member.instanceId());
                 }
                 out.writeString(member.clientId());
                 out.writeString(""); // client host: not recorded
