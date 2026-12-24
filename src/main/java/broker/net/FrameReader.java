@@ -15,21 +15,26 @@ final class FrameReader {
     }
 
     /**
-     * Blocks until a whole frame has arrived.
+     * Blocks until the length of the next frame has arrived. {@link #readBody} must follow.
      *
-     * @return the frame without its length, or null if the peer closed the stream between two frames
+     * @return the length, or -1 if the peer closed the stream between two frames
      * @throws ProtocolException if the length is negative or over the maximum
-     * @throws EOFException if the stream ends inside a frame
+     * @throws EOFException if the stream ends inside the length
      */
-    byte[] readFrame(int maxFrameBytes) throws IOException {
+    int readLength(int maxFrameBytes) throws IOException {
         int firstByte = in.read();
         if (firstByte == -1) {
-            return null;
+            return -1;
         }
         int length = firstByte << 24 | in.readUnsignedByte() << 16 | in.readUnsignedShort();
         if (length < 0 || length > maxFrameBytes) {
             throw new ProtocolException("Frame length " + length + " is outside 0.." + maxFrameBytes);
         }
+        return length;
+    }
+
+    /** @throws EOFException if the stream ends first */
+    byte[] readBody(int length) throws IOException {
         // readNBytes allocates as data arrives, so a false length alone does not reserve that much memory.
         byte[] frame = in.readNBytes(length);
         if (frame.length < length) {

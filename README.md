@@ -141,7 +141,9 @@ encrypted. The file is read when the broker starts. Every user may do everything
   messages first.
 - Encryption and logins are off by default, and nobody has reviewed them. Do not make the broker reachable from the
   internet.
-- Many clients that send large requests at the same time can use up the memory.
+- Large requests and responses each use at most about a quarter of Java's memory (`-Xmx`). When it runs short, readers
+  get fewer messages at once and senders wait. A single request or batch larger than that is still accepted, so give
+  Java several times the size of the largest message.
 - Starting reads and checks every stored message, so it takes longer the more data there is.
 - If a message in an older file is damaged, that partition stays unavailable. The log says which file it is.
 - Development and testing happened on Windows so far, although Linux is the intended platform.
@@ -164,6 +166,7 @@ python src/test/python/concurrent_clients.py   # several producers and readers a
 python src/test/python/retention.py            # deletes old messages, and kills the broker meanwhile
 python src/test/python/groups.py               # consumer groups
 python src/test/python/times.py                # finds messages by time
+python src/test/python/memory.py               # many large messages, and clients that get stuck
 python src/test/python/transactions.py         # copies messages exactly once, and kills the broker meanwhile
 python src/test/python/tls.py                  # encrypted connections
 python src/test/python/login.py                # users and passwords

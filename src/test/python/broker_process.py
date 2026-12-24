@@ -10,9 +10,10 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 
 
-def _command(data_dir, arguments):
+def _command(data_dir, arguments, heap=None):
     java = os.path.join(os.environ["JAVA_HOME"], "bin", "java") if "JAVA_HOME" in os.environ else "java"
-    return [java, "-jar", str(ROOT / "target" / "broker.jar"), "--listen.port=0", f"--data.dir={data_dir}",
+    options = [f"-Xmx{heap}"] if heap else []
+    return [java, *options, "-jar", str(ROOT / "target" / "broker.jar"), "--listen.port=0", f"--data.dir={data_dir}",
             *arguments]
 
 
@@ -27,8 +28,8 @@ def kill_during_startup(data_dir, seconds, *arguments):
 class Broker:
     """A broker process on a free port. Use it in a `with` block, which kills it at the end."""
 
-    def __init__(self, data_dir, *arguments):
-        self.process = subprocess.Popen(_command(data_dir, arguments), stderr=subprocess.PIPE, text=True)
+    def __init__(self, data_dir, *arguments, heap=None):
+        self.process = subprocess.Popen(_command(data_dir, arguments, heap), stderr=subprocess.PIPE, text=True)
         self.log = []
         for line in self.process.stderr:
             self.log.append(line.rstrip())

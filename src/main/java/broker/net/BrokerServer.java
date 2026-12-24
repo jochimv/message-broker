@@ -24,10 +24,15 @@ public final class BrokerServer implements AutoCloseable {
     /** Connections that may wait to be accepted. Java's default of 50 is too small when many clients start at once. */
     private static final int WAITING_CONNECTIONS = 1000;
     private static final int MAX_BYTES_BEFORE_LOGIN = 64 * 1024;
+    /** Longer than {@link #MAX_PAUSE_MILLIS}, so that a client that stopped sending does not make others fail. */
+    private static final int MAX_MEMORY_WAIT_MILLIS = 60_000;
+    /** How long a client may stop sending in the middle of a large request. */
+    private static final int MAX_PAUSE_MILLIS = 30_000;
 
     private final ServerSocket listener;
     private final ConnectionLimits limits;
     private final Security security;
+    private final RequestMemory requestMemory = new RequestMemory(Runtime.getRuntime().maxMemory() / 4);
     private final ResponseMemory responseMemory = new ResponseMemory(Runtime.getRuntime().maxMemory() / 4);
     private final Set<Socket> connections = ConcurrentHashMap.newKeySet();
 
@@ -110,13 +115,26 @@ public final class BrokerServer implements AutoCloseable {
             DataOutputStream out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream()));
             while (!login.hasFailed()) {
                 // Strangers cannot make the broker reserve much memory.
-                byte[] request = frames.readFrame(login.isComplete() ? limits.maxRequestBytes()
+                int length = frames.readLength(login.isComplete() ? limits.maxRequestBytes()
                         : Math.min(limits.maxRequestBytes(), MAX_BYTES_BEFORE_LOGIN));
-                if (request == null) {
+                if (length == -1) {
                     return;
                 }
                 try (ResponseMemory.Share memory = responseMemory.newShare()) {
-                    ByteWriter response = router.route(request, login, memory);
+                    ByteWriter response;
+                    try (RequestMemory.Reservation reserved = requestMemory.reserve(length, MAX_MEMORY_WAIT_MILLIS)) {
+                        if (reserved == null) {
+                            LOG.log(Level.WARNING, "Closing connection from {0}: no memory for a request of {1} bytes",
+                                    peer, String.valueOf(length));
+                            return;
+                        }
+                        if (RequestMemory.isLarge(length)) { // others may be waiting for the memory
+                            accepted.setSoTimeout(Math.min(limits.idleMillis(), MAX_PAUSE_MILLIS));
+                        }
+                        byte[] request = frames.readBody(length);
+                        accepted.setSoTimeout(limits.idleMillis());
+                        response = router.route(request, login, memory);
+                    }
                     if (response != null) {
                         out.writeInt(response.size());
                         response.writeTo(out);
@@ -130,6 +148,8 @@ public final class BrokerServer implements AutoCloseable {
             LOG.log(Level.WARNING, "No encrypted connection with {0}: {1}", peer, e.getMessage());
         } catch (IOException e) {
             LOG.log(Level.DEBUG, "Connection from {0} ended: {1}", peer, e.getMessage());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         } catch (RuntimeException e) {
             LOG.log(Level.ERROR, "Closing connection from " + peer + " after an internal error", e);
         } finally {

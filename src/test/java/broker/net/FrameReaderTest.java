@@ -1,7 +1,7 @@
 package broker.net;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import broker.protocol.ProtocolException;
@@ -20,10 +20,10 @@ class FrameReaderTest {
     @Test
     void readsSeveralFramesFromOneStream() throws IOException {
         FrameReader reader = reader("00000002 aabb 00000000 00000001 cc");
-        assertArrayEquals(bytes("aabb"), reader.readFrame(MAX));
-        assertArrayEquals(new byte[0], reader.readFrame(MAX));
-        assertArrayEquals(bytes("cc"), reader.readFrame(MAX));
-        assertNull(reader.readFrame(MAX));
+        assertArrayEquals(bytes("aabb"), readFrame(reader));
+        assertArrayEquals(new byte[0], readFrame(reader));
+        assertArrayEquals(bytes("cc"), readFrame(reader));
+        assertEquals(-1, reader.readLength(MAX));
     }
 
     @Test
@@ -35,26 +35,30 @@ class FrameReaderTest {
             }
         };
         FrameReader reader = new FrameReader(slow);
-        assertArrayEquals(bytes("aabbcc"), reader.readFrame(MAX));
-        assertArrayEquals(bytes("dd"), reader.readFrame(MAX));
-        assertNull(reader.readFrame(MAX));
+        assertArrayEquals(bytes("aabbcc"), readFrame(reader));
+        assertArrayEquals(bytes("dd"), readFrame(reader));
+        assertEquals(-1, reader.readLength(MAX));
     }
 
     @Test
     void acceptsAFrameOfExactlyTheMaximumSize() throws IOException {
-        assertArrayEquals(bytes("0102030405060708"), reader("00000008 0102030405060708").readFrame(MAX));
+        assertArrayEquals(bytes("0102030405060708"), readFrame(reader("00000008 0102030405060708")));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"00000009", "7fffffff", "ffffffff", "80000000"})
     void rejectsLengthsOutsideTheLimit(String length) {
-        assertThrows(ProtocolException.class, () -> reader(length).readFrame(MAX));
+        assertThrows(ProtocolException.class, () -> reader(length).readLength(MAX));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"00", "000000", "00000003", "00000003 aabb"})
     void reportsAStreamThatEndsInsideAFrame(String hex) {
-        assertThrows(EOFException.class, () -> reader(hex).readFrame(MAX));
+        assertThrows(EOFException.class, () -> readFrame(reader(hex)));
+    }
+
+    private static byte[] readFrame(FrameReader reader) throws IOException {
+        return reader.readBody(reader.readLength(MAX));
     }
 
     private static FrameReader reader(String hex) {
