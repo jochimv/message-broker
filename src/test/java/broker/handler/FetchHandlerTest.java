@@ -41,6 +41,7 @@ class FetchHandlerTest {
     private PartitionLogs logs;
     private ProduceHandler producer;
     private FetchHandler handler;
+    private final ResponseMemory enough = new ResponseMemory(Long.MAX_VALUE);
 
     @BeforeEach
     void open() throws IOException {
@@ -80,7 +81,7 @@ class FetchHandlerTest {
 
     @Test
     void fetchSessionsAreRefused() {
-        FetchResponse response = handler.handle(new FetchRequest(0, 1, NO_LIMIT, false, 5, List.of()));
+        FetchResponse response = handler.handle(new FetchRequest(0, 1, NO_LIMIT, false, 5, List.of()), enough.newShare());
         assertEquals(ErrorCode.FETCH_SESSION_ID_NOT_FOUND, response.error());
     }
 
@@ -135,7 +136,56 @@ class FetchHandlerTest {
 
     private List<PartitionResult> fetch(int waitMillis, int minBytes, int maxBytes, PartitionFetch... partitions) {
         return handler.handle(new FetchRequest(waitMillis, minBytes, maxBytes, false, 0,
-                List.of(new TopicFetch("t", List.of(partitions))))).topics().get(0).partitions();
+                List.of(new TopicFetch("t", List.of(partitions)))), enough.newShare()).topics().get(0).partitions();
+    }
+
+    @Test
+    void returnsLessWhenMemoryIsShort() {
+        for (int partition = 0; partition < 3; partition++) {
+            produce(partition);
+            produce(partition);
+        }
+        List<Integer> everything = List.of(200, 200, 200);
+        ResponseMemory memory = new ResponseMemory(1000);
+        ResponseMemory.Share others = memory.newShare();
+        others.take(650);
+        ResponseMemory.Share share = memory.newShare();
+        long start = System.nanoTime();
+        assertSizes(List.of(200, 100, 0), fetchAll(share)); // and does not wait for memory
+        assertSizes(List.of(100, 0, 0), fetchAll(memory.newShare())); // nothing is free, but one batch always fits
+        assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(20));
+
+        others.close();
+        share.close();
+        assertSizes(everything, fetchAll(share));
+        share.close();
+        assertEquals(900, memory.newShare().takeUpTo(NO_LIMIT)); // only the 100 bytes that were never given back
+    }
+
+    @Test
+    void waitingDoesNotUseUpMemory() {
+        produce(0);
+        ResponseMemory memory = new ResponseMemory(1000);
+        ResponseMemory.Share share = memory.newShare();
+        CompletableFuture<Void> producing = CompletableFuture.runAsync(() -> {
+            for (int i = 0; i < 5; i++) {
+                produce(1);
+            }
+        });
+        // Every pass reads again what the pass before it read.
+        assertSizes(List.of(100, 500, 0), fetch(share, 30_000, 600, from(0, 0), from(1, 0), from(2, 0)));
+        producing.join();
+        assertEquals(400, memory.newShare().takeUpTo(NO_LIMIT));
+    }
+
+    private List<PartitionResult> fetchAll(ResponseMemory.Share share) {
+        return fetch(share, 30_000, 600, from(0, 0), from(1, 0), from(2, 0));
+    }
+
+    private List<PartitionResult> fetch(ResponseMemory.Share share, int waitMillis, int minBytes,
+            PartitionFetch... partitions) {
+        return handler.handle(new FetchRequest(waitMillis, minBytes, NO_LIMIT, false, 0,
+                List.of(new TopicFetch("t", List.of(partitions)))), share).topics().get(0).partitions();
     }
 
     @Test
@@ -153,7 +203,7 @@ class FetchHandlerTest {
 
     private List<Object> committed(long offset) {
         PartitionResult result = handler.handle(new FetchRequest(0, 1, NO_LIMIT, true, 0,
-                List.of(new TopicFetch("t", List.of(from(0, offset)))))).topics().get(0).partitions().get(0);
+                List.of(new TopicFetch("t", List.of(from(0, offset))))), enough.newShare()).topics().get(0).partitions().get(0);
         return List.of(result.records().length, result.endOffset(), result.stableOffset(), result.aborted());
     }
 

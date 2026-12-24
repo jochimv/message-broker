@@ -1,6 +1,7 @@
 package broker.net;
 
 import broker.handler.Login;
+import broker.handler.ResponseMemory;
 import broker.protocol.ByteWriter;
 import broker.protocol.ProtocolException;
 import java.io.BufferedInputStream;
@@ -27,6 +28,7 @@ public final class BrokerServer implements AutoCloseable {
     private final ServerSocket listener;
     private final ConnectionLimits limits;
     private final Security security;
+    private final ResponseMemory responseMemory = new ResponseMemory(Runtime.getRuntime().maxMemory() / 4);
     private final Set<Socket> connections = ConcurrentHashMap.newKeySet();
 
     private BrokerServer(ServerSocket listener, ConnectionLimits limits, Security security) {
@@ -113,11 +115,13 @@ public final class BrokerServer implements AutoCloseable {
                 if (request == null) {
                     return;
                 }
-                ByteWriter response = router.route(request, login);
-                if (response != null) {
-                    out.writeInt(response.size());
-                    response.writeTo(out);
-                    out.flush();
+                try (ResponseMemory.Share memory = responseMemory.newShare()) {
+                    ByteWriter response = router.route(request, login, memory);
+                    if (response != null) {
+                        out.writeInt(response.size());
+                        response.writeTo(out);
+                        out.flush();
+                    }
                 }
             }
         } catch (ProtocolException e) {

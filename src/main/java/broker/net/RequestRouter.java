@@ -19,6 +19,7 @@ import broker.handler.ListOffsetsHandler;
 import broker.handler.Login;
 import broker.handler.MetadataHandler;
 import broker.handler.ProduceHandler;
+import broker.handler.ResponseMemory;
 import broker.handler.Stores;
 import broker.handler.TransactionHandler;
 import broker.log.Retention;
@@ -105,10 +106,11 @@ public final class RequestRouter {
 
     /**
      * @param login of the connection that the request came from
+     * @param memory for the response, to be given back once it is sent
      * @return the response without its length, or null if the client does not want one
      * @throws ProtocolException if the request is malformed or cannot be answered
      */
-    ByteWriter route(byte[] frame, Login login) {
+    ByteWriter route(byte[] frame, Login login, ResponseMemory.Share memory) {
         ByteReader in = new ByteReader(frame);
         RequestHeader header = RequestHeader.read(in);
         ApiKey api = ApiKey.forId(header.apiKey());
@@ -146,7 +148,7 @@ public final class RequestRouter {
             case FETCH -> {
                 FetchRequest request = FetchRequest.read(in, version);
                 in.expectEnd();
-                fetchHandler.handle(request).write(out, version);
+                fetchHandler.handle(request, memory).write(out, version);
             }
             case LIST_OFFSETS -> {
                 ListOffsetsRequest request = ListOffsetsRequest.read(in, version);

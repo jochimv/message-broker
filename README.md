@@ -141,7 +141,7 @@ encrypted. The file is read when the broker starts. Every user may do everything
   messages first.
 - Encryption and logins are off by default, and nobody has reviewed them. Do not make the broker reachable from the
   internet.
-- Many large requests at the same time can use up the memory.
+- Many clients that send large requests at the same time can use up the memory.
 - Starting reads and checks every stored message, so it takes longer the more data there is.
 - If a message in an older file is damaged, that partition stays unavailable. The log says which file it is.
 - Development and testing happened on Windows so far, although Linux is the intended platform.

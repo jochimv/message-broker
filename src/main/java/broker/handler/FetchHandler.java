@@ -35,7 +35,8 @@ public final class FetchHandler {
         this.signal = signal;
     }
 
-    public FetchResponse handle(FetchRequest request) {
+    /** @param memory for the messages in the response. The caller gives it back once the response is sent. */
+    public FetchResponse handle(FetchRequest request, ResponseMemory.Share memory) {
         if (request.sessionId() != 0) {
             return new FetchResponse(ErrorCode.FETCH_SESSION_ID_NOT_FOUND, List.of());
         }
@@ -44,10 +45,13 @@ public final class FetchHandler {
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(request.maxWaitMillis());
         while (true) {
             long seen = signal.current();
-            Reader reader = new Reader(maxBytes, request.onlyCommitted());
+            memory.close(); // what the previous pass read is not needed any more
+            Reader reader = new Reader(minBytes, maxBytes, request.onlyCommitted(), memory);
             FetchResponse response = new FetchResponse(ErrorCode.NONE, reader.readAll(request.topics()));
             long nanosLeft = deadline - System.nanoTime();
-            if (reader.total >= minBytes || reader.failed || nanosLeft <= 0) {
+            // Waiting for more messages is pointless if there is no memory for them.
+            boolean outOfMemory = reader.memoryRanShort && reader.total > 0;
+            if (reader.total >= minBytes || reader.failed || outOfMemory || nanosLeft <= 0) {
                 return response;
             }
             try {
@@ -61,14 +65,19 @@ public final class FetchHandler {
 
     /** One pass over the requested partitions, sharing one size limit. */
     private final class Reader {
+        private final int minBytes;
         private final int maxBytes;
         private final boolean onlyCommitted;
+        private final ResponseMemory.Share memory;
         private long total;
         private boolean failed;
+        private boolean memoryRanShort;
 
-        Reader(int maxBytes, boolean onlyCommitted) {
+        Reader(int minBytes, int maxBytes, boolean onlyCommitted, ResponseMemory.Share memory) {
+            this.minBytes = minBytes;
             this.maxBytes = maxBytes;
             this.onlyCommitted = onlyCommitted;
+            this.memory = memory;
         }
 
         List<TopicResult> readAll(List<TopicFetch> topics) {
@@ -91,7 +100,7 @@ public final class FetchHandler {
                 }
                 int limit = Math.clamp(maxBytes - total, 0, Math.max(0, fetch.maxBytes()));
                 // The first batch is sent even if it is over the limit. Otherwise a client could never get past it.
-                byte[] records = log.read(fetch.offset(), limit, total == 0, onlyCommitted);
+                byte[] records = readWithinMemory(log, fetch.offset(), limit);
                 total += records.length;
                 List<Aborted> aborted = onlyCommitted && records.length > 0
                         ? log.abortedTransactions(fetch.offset()).stream()
@@ -107,6 +116,24 @@ public final class FetchHandler {
             } catch (IOException e) {
                 LOG.log(Level.ERROR, "Cannot read " + topic + "-" + fetch.index(), e);
                 return failed(fetch, ErrorCode.STORAGE_ERROR);
+            }
+        }
+
+        private byte[] readWithinMemory(PartitionLog log, long offset, int limit)
+                throws IOException, OffsetOutOfRangeException {
+            int taken = memory.takeUpTo(limit);
+            memoryRanShort |= taken < Math.min(limit, minBytes - total);
+            int used = 0;
+            try {
+                byte[] records = log.read(offset, taken, total == 0, onlyCommitted);
+                used = records.length;
+                return records;
+            } finally {
+                if (used > taken) {
+                    memory.take(used - taken);
+                } else {
+                    memory.giveBack(taken - used);
+                }
             }
         }
 

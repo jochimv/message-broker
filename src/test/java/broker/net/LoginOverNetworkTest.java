@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import broker.auth.Users;
 import broker.handler.BrokerIdentity;
 import broker.handler.Login;
+import broker.handler.ResponseMemory;
 import broker.handler.Stores;
 import broker.log.LogSettings;
 import broker.log.Retention;
@@ -110,7 +111,8 @@ class LoginOverNetworkTest {
     }
 
     private String route(String request, Login login) {
-        return HexFormat.of().formatHex(router.route(HexFormat.of().parseHex(hex(request)), login).toByteArray());
+        return HexFormat.of().formatHex(router.route(HexFormat.of().parseHex(hex(request)), login,
+                new ResponseMemory(Long.MAX_VALUE).newShare()).toByteArray());
     }
 
     private static String authenticate(String message) {

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import broker.handler.BrokerIdentity;
 import broker.handler.Login;
+import broker.handler.ResponseMemory;
 import broker.handler.Stores;
 import broker.log.LogSettings;
 import broker.log.Retention;
@@ -42,6 +43,7 @@ class RandomRequestsTest {
         int answered = 0;
         try (Stores stores = Stores.open(dir, LogSettings.flushAlways(1000), 60_000)) {
             RequestRouter router = new RequestRouter(new BrokerIdentity(0, "h", 9092), stores, Retention.FOREVER);
+            ResponseMemory.Share memory = new ResponseMemory(1000).newShare();
             for (int i = 0; i < 200_000; i++) {
                 if (i % 100 == 0) {
                     stores.topics().create(new Topic("t", 2)); // a random request may have deleted it
@@ -53,7 +55,7 @@ class RandomRequestsTest {
                     if (WAITING.contains(api)) {
                         readOnly(api, version, body);
                     } else {
-                        router.route(frame(api, version, body), Login.notNeeded());
+                        router.route(frame(api, version, body), Login.notNeeded(), memory);
                     }
                     answered++;
                 } catch (ProtocolException e) {
