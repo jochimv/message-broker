@@ -16,6 +16,8 @@ final class Segment implements AutoCloseable {
     private static final Logger LOG = System.getLogger(Segment.class.getName());
     private static final String SUFFIX = ".log";
     private static final int SCAN_CHUNK_BYTES = 1024 * 1024;
+    /** Java copies the data of each read or write to memory outside the heap, and keeps that much memory. */
+    private static final int IO_CHUNK_BYTES = 256 * 1024;
     /** The largest array that every Java runtime can allocate. */
     private static final int MAX_BATCH_BYTES = Integer.MAX_VALUE - 8;
 
@@ -155,8 +157,11 @@ final class Segment implements AutoCloseable {
         long start = size;
         long position = start;
         try {
-            while (data.hasRemaining()) {
+            int end = data.limit();
+            while (position < start + end) {
+                data.limit(Math.min(end, data.position() + IO_CHUNK_BYTES));
                 position += channel.write(data, position);
+                data.limit(end);
             }
             if (flush) {
                 channel.force(false);
@@ -218,8 +223,12 @@ final class Segment implements AutoCloseable {
 
     void readFully(ByteBuffer target, long position) throws IOException {
         int start = target.position();
-        while (target.hasRemaining()) {
-            if (channel.read(target, position + target.position() - start) < 0) {
+        int end = target.limit();
+        while (target.position() < end) {
+            target.limit(Math.min(end, target.position() + IO_CHUNK_BYTES));
+            int count = channel.read(target, position + target.position() - start);
+            target.limit(end);
+            if (count < 0) {
                 throw new IOException(file + " is shorter than expected");
             }
         }

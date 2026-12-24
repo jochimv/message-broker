@@ -147,7 +147,7 @@ class RequestRouterTest {
     }
 
     private void assertResponse(String expectedHex, String requestHex) {
-        assertEquals(expectedHex.replace(" ", ""), HexFormat.of().formatHex(router.route(bytes(requestHex), Login.notNeeded())));
+        assertEquals(expectedHex.replace(" ", ""), HexFormat.of().formatHex(router.route(bytes(requestHex), Login.notNeeded()).toByteArray()));
     }
 
     private static byte[] bytes(String hex) {

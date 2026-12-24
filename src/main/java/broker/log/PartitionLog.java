@@ -1,6 +1,5 @@
 package broker.log;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
@@ -10,6 +9,7 @@ import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.locks.ReentrantLock;
@@ -423,9 +423,8 @@ public final class PartitionLog implements AutoCloseable {
         if (onlyStable) {
             end = Math.min(end, transactions.firstOngoing()); // in this order, see lastStableOffset
         }
-        ByteArrayOutputStream result = new ByteArrayOutputStream();
         if (offset >= end) {
-            return result.toByteArray();
+            return new byte[0];
         }
         var first = segments.floorEntry(offset);
         if (first == null) { // deleted since the check
@@ -433,13 +432,18 @@ public final class PartitionLog implements AutoCloseable {
         }
         Segment segment = first.getValue();
         long position = segment.findPosition(offset);
+        List<byte[]> result = new ArrayList<>(); // one element for each segment, usually only one
+        int size = 0;
         while (true) {
             // Looked up first: once a next segment exists, this one is complete and its size is final. The other
             // way around, messages added to this one in between would be skipped.
             var next = segments.higherEntry(segment.baseOffset());
-            boolean reachedEnd = readBatches(segment, position, end, maxBytes, atLeastOne, result);
-            if (!reachedEnd || next == null) {
-                return result.toByteArray();
+            long available = segment.size() - position;
+            byte[] batches = readBatches(segment, position, end, maxBytes - size, atLeastOne && size == 0);
+            result.add(batches);
+            size += batches.length;
+            if (batches.length < available || next == null) {
+                return result.size() == 1 ? batches : join(result, size);
             }
             segment = next.getValue();
             position = 0;
@@ -447,23 +451,20 @@ public final class PartitionLog implements AutoCloseable {
     }
 
     /**
-     * Adds batches to the result while they fit. Returns whether everything up to the end of the segment did.
+     * Returns the batches that fit, or nothing.
      *
      * @param endOffset where to stop. An append makes the segment larger before it moves the end of the log. A
      *     client that got such a batch too early could ask for the next offset and be told that it is invalid.
      */
-    private static boolean readBatches(Segment segment, long position, long endOffset, int maxBytes,
-            boolean atLeastOne, ByteArrayOutputStream result) throws IOException {
+    private static byte[] readBatches(Segment segment, long position, long endOffset, int maxBytes,
+            boolean atLeastOne) throws IOException {
         long available = segment.size() - position;
-        if (available == 0) {
-            return true;
-        }
-        long wanted = Math.min(available, maxBytes - result.size());
-        if (atLeastOne && result.size() == 0) {
+        long wanted = Math.min(available, maxBytes);
+        if (atLeastOne && available > 0) {
             wanted = Math.max(wanted, segment.readHeader(position).totalBytes());
         }
         if (wanted < RecordBatch.HEADER_BYTES) {
-            return false;
+            return new byte[0];
         }
         ByteBuffer data = ByteBuffer.allocate((int) wanted);
         segment.readFully(data, position);
@@ -476,8 +477,13 @@ public final class PartitionLog implements AutoCloseable {
             }
             complete += (int) batchBytes;
         }
-        result.write(data.array(), 0, complete);
-        return complete == available;
+        return complete == wanted ? data.array() : Arrays.copyOf(data.array(), complete);
+    }
+
+    private static byte[] join(List<byte[]> parts, int size) {
+        ByteBuffer joined = ByteBuffer.allocate(size);
+        parts.forEach(joined::put);
+        return joined.array();
     }
 
     /** After this, {@link #append} and {@link #read} fail with a {@link ClosedChannelException}. */

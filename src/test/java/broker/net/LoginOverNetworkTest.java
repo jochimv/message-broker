@@ -110,7 +110,7 @@ class LoginOverNetworkTest {
     }
 
     private String route(String request, Login login) {
-        return HexFormat.of().formatHex(router.route(HexFormat.of().parseHex(hex(request)), login));
+        return HexFormat.of().formatHex(router.route(HexFormat.of().parseHex(hex(request)), login).toByteArray());
     }
 
     private static String authenticate(String message) {

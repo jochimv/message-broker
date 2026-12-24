@@ -1,12 +1,20 @@
 package broker.protocol;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 
-/** Writes protocol primitive types into a growing buffer. */
+/** Writes protocol primitive types into a growing buffer. Large byte arrays are not copied into it. */
 public final class ByteWriter {
-    private final ByteArrayOutputStream out = new ByteArrayOutputStream();
+    private static final int LARGE_BYTES = 8192;
+
+    /** Everything before {@link #out}. */
+    private final List<byte[]> finished = new ArrayList<>();
+    private int finishedBytes;
+    private ByteArrayOutputStream out = new ByteArrayOutputStream();
 
     public void writeBoolean(boolean value) {
         out.write(value ? 1 : 0);
@@ -31,10 +39,21 @@ public final class ByteWriter {
         writeInt32((int) value);
     }
 
-    /** INT32 length, then the bytes. */
+    /** INT32 length, then the bytes. The array must not change afterwards. */
     public void writeBytes(byte[] bytes) {
         writeInt32(bytes.length);
-        out.writeBytes(bytes);
+        if (bytes.length < LARGE_BYTES) {
+            out.writeBytes(bytes);
+            return;
+        }
+        finish(out.toByteArray());
+        finish(bytes);
+        out = new ByteArrayOutputStream();
+    }
+
+    private void finish(byte[] bytes) {
+        finished.add(bytes);
+        finishedBytes = Math.addExact(finishedBytes, bytes.length);
     }
 
     public void writeUnsignedVarint(int value) {
@@ -85,7 +104,21 @@ public final class ByteWriter {
         writeUnsignedVarint(0);
     }
 
+    public int size() {
+        return Math.addExact(finishedBytes, out.size());
+    }
+
+    public void writeTo(OutputStream target) throws IOException {
+        for (byte[] bytes : finished) {
+            target.write(bytes);
+        }
+        out.writeTo(target);
+    }
+
     public byte[] toByteArray() {
-        return out.toByteArray();
+        ByteArrayOutputStream all = new ByteArrayOutputStream(size());
+        finished.forEach(all::writeBytes);
+        all.writeBytes(out.toByteArray());
+        return all.toByteArray();
     }
 }

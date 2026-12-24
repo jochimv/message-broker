@@ -108,7 +108,7 @@ public final class RequestRouter {
      * @return the response without its length, or null if the client does not want one
      * @throws ProtocolException if the request is malformed or cannot be answered
      */
-    byte[] route(byte[] frame, Login login) {
+    ByteWriter route(byte[] frame, Login login) {
         ByteReader in = new ByteReader(frame);
         RequestHeader header = RequestHeader.read(in);
         ApiKey api = ApiKey.forId(header.apiKey());
@@ -129,7 +129,7 @@ public final class RequestRouter {
             }
             // The rest of the request has an unknown layout, so it is not read.
             apiVersionsHandler.handleUnsupportedVersion().write(out, (short) 0);
-            return out.toByteArray();
+            return out;
         }
 
         String clientId = RequestHeader.readClientId(in, api.isFlexible(version));
@@ -285,6 +285,6 @@ public final class RequestRouter {
                 response.write(out, version);
             }
         }
-        return out.toByteArray();
+        return out;
     }
 }

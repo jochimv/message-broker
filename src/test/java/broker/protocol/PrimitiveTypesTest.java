@@ -7,6 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Random;
@@ -183,6 +186,28 @@ class PrimitiveTypesTest {
             assertEquals(text, reader.readCompactString(), context);
             assertEquals(0, reader.remaining(), context);
         }
+    }
+
+    @Test
+    void keepsTheOrderAroundLargeByteArrays() throws IOException {
+        byte[] large = new byte[100_000];
+        new Random(1).nextBytes(large);
+        ByteWriter writer = new ByteWriter();
+        writer.writeInt32(1);
+        writer.writeBytes(large);
+        writer.writeInt16((short) 2);
+        writer.writeBytes(large);
+        writer.writeBytes(new byte[] {3});
+
+        ByteBuffer expected = ByteBuffer.allocate(4 + 4 + large.length + 2 + 4 + large.length + 4 + 1);
+        expected.putInt(1).putInt(large.length).put(large).putShort((short) 2);
+        expected.putInt(large.length).put(large).putInt(1).put((byte) 3);
+        ByteArrayOutputStream written = new ByteArrayOutputStream();
+        writer.writeTo(written);
+
+        assertEquals(expected.capacity(), writer.size());
+        assertArrayEquals(expected.array(), written.toByteArray());
+        assertArrayEquals(expected.array(), writer.toByteArray());
     }
 
     private static String randomString(Random random) {

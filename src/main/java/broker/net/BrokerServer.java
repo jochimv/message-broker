@@ -1,6 +1,7 @@
 package broker.net;
 
 import broker.handler.Login;
+import broker.protocol.ByteWriter;
 import broker.protocol.ProtocolException;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -112,10 +113,10 @@ public final class BrokerServer implements AutoCloseable {
                 if (request == null) {
                     return;
                 }
-                byte[] response = router.route(request, login);
+                ByteWriter response = router.route(request, login);
                 if (response != null) {
-                    out.writeInt(response.length);
-                    out.write(response);
+                    out.writeInt(response.size());
+                    response.writeTo(out);
                     out.flush();
                 }
             }
