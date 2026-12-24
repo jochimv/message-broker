@@ -69,8 +69,8 @@ public final class GroupOffsetsHandler {
             return ErrorCode.INVALID_GROUP_ID;
         }
         try {
-            return groups.findOrCreate(request.groupId()).commit(request.generation(), request.memberId(),
-                    request.instanceId(), () -> commit(request.groupId(), valid));
+            return groups.use(request.groupId(), group -> group.commit(request.generation(), request.memberId(),
+                    request.instanceId(), () -> commit(request.groupId(), valid)));
         } catch (IOException e) {
             LOG.log(Level.ERROR, "Cannot store the offsets of group " + request.groupId(), e);
             return ErrorCode.STORAGE_ERROR;

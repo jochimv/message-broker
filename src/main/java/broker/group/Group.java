@@ -368,6 +368,17 @@ public final class Group {
         }
     }
 
+    /** Whether nothing would be lost if this object was thrown away. */
+    boolean isUnused() {
+        lock.lock();
+        try {
+            removeExpired(System.nanoTime());
+            return members.isEmpty() && reservedIds.isEmpty();
+        } finally {
+            lock.unlock();
+        }
+    }
+
     public Description describe() {
         lock.lock();
         try {

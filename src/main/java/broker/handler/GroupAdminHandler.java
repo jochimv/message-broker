@@ -75,7 +75,7 @@ public final class GroupAdminHandler {
             return ErrorCode.GROUP_ID_NOT_FOUND;
         }
         try {
-            return groups.findOrCreate(id).ifEmpty(() -> offsets.deleteGroup(id));
+            return groups.use(id, group -> group.ifEmpty(() -> offsets.deleteGroup(id)));
         } catch (IOException e) {
             LOG.log(Level.ERROR, "Cannot delete group " + id, e);
             return ErrorCode.STORAGE_ERROR;
