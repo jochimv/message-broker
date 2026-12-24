@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import broker.handler.BrokerIdentity;
+import broker.handler.Login;
 import broker.handler.Stores;
 import broker.log.LogSettings;
 import broker.log.Retention;
@@ -30,19 +31,19 @@ class RequestRouterTest {
     private static final String V3_REQUEST = "0012 0003 00000007 0002 6d65 00 04 6c6962 04 312e30 00";
 
     // the supported list: entry count, then key, minimum and maximum version of each entry
-    private static final String APIS = "0000001a 0000 0003 0008 0001 0004 000b 0002 0001 0005 0003 0001 0008 "
+    private static final String APIS = "0000001c 0000 0003 0008 0001 0004 000b 0002 0001 0005 0003 0001 0008 "
             + "0008 0002 0007 0009 0001 0005 000a 0000 0002 000b 0000 0005 "
-            + "000c 0000 0003 000d 0000 0003 000e 0000 0003 000f 0000 0004 0010 0000 0002 "
+            + "000c 0000 0003 000d 0000 0003 000e 0000 0003 000f 0000 0004 0010 0000 0002 0011 0001 0001 "
             + "0012 0000 0003 0013 0002 0004 0014 0001 0003 0015 0000 0001 0016 0000 0001 0018 0000 0002 0019 0000 0002 "
-            + "001a 0000 0002 001c 0000 0003 0020 0001 0003 0025 0000 0001 "
+            + "001a 0000 0002 001c 0000 0003 0020 0001 0003 0024 0000 0001 0025 0000 0001 "
             + "002a 0000 0001 002c 0000 0000";
     // the same in the compact encoding: entry count + 1, and empty tags after every entry
-    private static final String COMPACT_APIS = "1b 0000 0003 0008 00 0001 0004 000b 00 0002 0001 0005 00 0003 0001 0008 00 "
+    private static final String COMPACT_APIS = "1d 0000 0003 0008 00 0001 0004 000b 00 0002 0001 0005 00 0003 0001 0008 00 "
             + "0008 0002 0007 00 0009 0001 0005 00 000a 0000 0002 00 000b 0000 0005 00 "
-            + "000c 0000 0003 00 000d 0000 0003 00 000e 0000 0003 00 000f 0000 0004 00 0010 0000 0002 00 "
+            + "000c 0000 0003 00 000d 0000 0003 00 000e 0000 0003 00 000f 0000 0004 00 0010 0000 0002 00 0011 0001 0001 00 "
             + "0012 0000 0003 00 0013 0002 0004 00 0014 0001 0003 00 0015 0000 0001 00 "
             + "0016 0000 0001 00 0018 0000 0002 00 0019 0000 0002 00 "
-            + "001a 0000 0002 00 001c 0000 0003 00 0020 0001 0003 00 0025 0000 0001 00 "
+            + "001a 0000 0002 00 001c 0000 0003 00 0020 0001 0003 00 0024 0000 0001 00 0025 0000 0001 00 "
             + "002a 0000 0001 00 002c 0000 0000 00";
 
     @TempDir
@@ -65,7 +66,7 @@ class RequestRouterTest {
     @Test
     void produceWithoutAcknowledgementGetsNoResponse() {
         // Produce version 3: header, null transactional ID, acks, timeout, no topics
-        assertNull(router.route(bytes("0000 0003 00000007 0002 6d65 ffff 0000 00000000 00000000")));
+        assertNull(router.route(bytes("0000 0003 00000007 0002 6d65 ffff 0000 00000000 00000000"), Login.notNeeded()));
         assertResponse("00000007 00000000 00000000", "0000 0003 00000007 0002 6d65 ffff 0001 00000000 00000000");
     }
 
@@ -118,7 +119,7 @@ class RequestRouterTest {
             "0000 0003 00000007 0002 6d65"        // Produce without a body
     })
     void requestsThatCannotBeAnsweredAreRejected(String request) {
-        assertThrows(ProtocolException.class, () -> router.route(bytes(request)));
+        assertThrows(ProtocolException.class, () -> router.route(bytes(request), Login.notNeeded()));
     }
 
     @Test
@@ -136,7 +137,7 @@ class RequestRouterTest {
                 frame[random.nextInt(frame.length)] = (byte) random.nextInt();
             }
             try {
-                router.route(frame);
+                router.route(frame, Login.notNeeded());
             } catch (ProtocolException expected) {
                 // rejecting the request is fine
             } catch (Throwable t) {
@@ -146,7 +147,7 @@ class RequestRouterTest {
     }
 
     private void assertResponse(String expectedHex, String requestHex) {
-        assertEquals(expectedHex.replace(" ", ""), HexFormat.of().formatHex(router.route(bytes(requestHex))));
+        assertEquals(expectedHex.replace(" ", ""), HexFormat.of().formatHex(router.route(bytes(requestHex), Login.notNeeded())));
     }
 
     private static byte[] bytes(String hex) {

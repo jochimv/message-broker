@@ -3,6 +3,7 @@ package broker.net;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import broker.handler.BrokerIdentity;
+import broker.handler.Login;
 import broker.handler.Stores;
 import broker.log.LogSettings;
 import broker.log.Retention;
@@ -52,7 +53,7 @@ class RandomRequestsTest {
                     if (WAITING.contains(api)) {
                         readOnly(api, version, body);
                     } else {
-                        router.route(frame(api, version, body));
+                        router.route(frame(api, version, body), Login.notNeeded());
                     }
                     answered++;
                 } catch (ProtocolException e) {

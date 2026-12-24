@@ -18,10 +18,11 @@ import java.util.Set;
  * @param retentionCheckMillis how often old messages are deleted
  * @param transactionalIdExpirationMillis how long to remember a transactional ID that is not used
  * @param tlsKeyStore the key for encrypted connections, or null to accept only connections without encryption
+ * @param usersFile who may connect, or null for everybody
  */
 public record BrokerConfig(String listenHost, int listenPort, String advertisedHost, int advertisedPort,
         Path dataDir, LogSettings logSettings, Retention retention, int retentionCheckMillis,
-        int transactionalIdExpirationMillis, ConnectionLimits connectionLimits, KeyStoreFile tlsKeyStore) {
+        int transactionalIdExpirationMillis, ConnectionLimits connectionLimits, KeyStoreFile tlsKeyStore, Path usersFile) {
 
     public record KeyStoreFile(Path file, String password) {
 
@@ -48,9 +49,11 @@ public record BrokerConfig(String listenHost, int listenPort, String advertisedH
     private static final String TRANSACTIONAL_ID_EXPIRATION = "transactional.id.expiration.ms";
     private static final String TLS_KEY_STORE = "tls.keystore";
     private static final String TLS_PASSWORD = "tls.keystore.password";
+    private static final String USERS_FILE = "users.file";
     private static final Set<String> NAMES = Set.of(LISTEN_HOST, LISTEN_PORT, ADVERTISED_HOST, ADVERTISED_PORT,
             DATA_DIR, MAX_SEGMENT_BYTES, FLUSH, FLUSH_INTERVAL, RETENTION_AGE, RETENTION_BYTES, RETENTION_CHECK,
-            MAX_REQUEST_BYTES, MAX_CONNECTIONS, MAX_IDLE, TRANSACTIONAL_ID_EXPIRATION, TLS_KEY_STORE, TLS_PASSWORD);
+            MAX_REQUEST_BYTES, MAX_CONNECTIONS, MAX_IDLE, TRANSACTIONAL_ID_EXPIRATION, TLS_KEY_STORE, TLS_PASSWORD,
+            USERS_FILE);
     private static final String CONFIG_ARGUMENT = "config";
 
     /** @throws IllegalArgumentException if a setting is unknown or has an invalid value */
@@ -100,7 +103,8 @@ public record BrokerConfig(String listenHost, int listenPort, String advertisedH
                         intSetting(settings, MAX_REQUEST_BYTES, 100 * 1024 * 1024, 1, Integer.MAX_VALUE),
                         intSetting(settings, MAX_CONNECTIONS, 10_000, 1, Integer.MAX_VALUE),
                         intSetting(settings, MAX_IDLE, 10 * 60 * 1000, 1, Integer.MAX_VALUE)),
-                keyStoreSetting(settings));
+                keyStoreSetting(settings),
+                settings.containsKey(USERS_FILE) ? Path.of(settings.getProperty(USERS_FILE)) : null);
     }
 
     private static KeyStoreFile keyStoreSetting(Properties settings) {

@@ -1,5 +1,6 @@
 package broker.net;
 
+import broker.handler.Login;
 import broker.protocol.ProtocolException;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -20,24 +21,22 @@ public final class BrokerServer implements AutoCloseable {
     private static final long ACCEPT_RETRY_MILLIS = 100;
     /** Connections that may wait to be accepted. Java's default of 50 is too small when many clients start at once. */
     private static final int WAITING_CONNECTIONS = 1000;
+    private static final int MAX_BYTES_BEFORE_LOGIN = 64 * 1024;
 
     private final ServerSocket listener;
     private final ConnectionLimits limits;
-    private final Tls tls; // null without encryption
+    private final Security security;
     private final Set<Socket> connections = ConcurrentHashMap.newKeySet();
 
-    private BrokerServer(ServerSocket listener, ConnectionLimits limits, Tls tls) {
+    private BrokerServer(ServerSocket listener, ConnectionLimits limits, Security security) {
         this.listener = listener;
         this.limits = limits;
-        this.tls = tls;
+        this.security = security;
     }
 
-    /**
-     * Reserves the address. Clients wait until {@link #start}. Port 0 picks a free port, see {@link #port()}.
-     *
-     * @param tls null to accept connections without encryption
-     */
-    public static BrokerServer bind(String host, int port, ConnectionLimits limits, Tls tls) throws IOException {
+    /** Reserves the address. Clients wait until {@link #start}. Port 0 picks a free port, see {@link #port()}. */
+    public static BrokerServer bind(String host, int port, ConnectionLimits limits, Security security)
+            throws IOException {
         InetSocketAddress address = new InetSocketAddress(host, port);
         if (address.isUnresolved()) {
             throw new IOException("Cannot resolve listen host " + host);
@@ -49,7 +48,7 @@ public final class BrokerServer implements AutoCloseable {
             listener.close();
             throw new IOException("Cannot listen on " + host + ":" + port + ": " + e.getMessage(), e);
         }
-        return new BrokerServer(listener, limits, tls);
+        return new BrokerServer(listener, limits, security);
     }
 
     /** Starts answering requests. */
@@ -98,15 +97,22 @@ public final class BrokerServer implements AutoCloseable {
     /** Handles one request at a time, which keeps the responses in request order. */
     private void serve(Socket accepted, RequestRouter router) {
         String peer = String.valueOf(accepted.getRemoteSocketAddress());
+        Tls tls = security.tls();
+        Login login = security.users() == null ? Login.notNeeded()
+                : Login.required(security.users(), tls != null, peer);
         try (accepted; Socket socket = tls == null ? accepted : tls.encrypt(accepted)) {
             accepted.setTcpNoDelay(true);
             accepted.setSoTimeout(limits.idleMillis()); // only limits reading, not the time a request takes
-            FrameReader frames =
-                    new FrameReader(new BufferedInputStream(socket.getInputStream()), limits.maxRequestBytes());
+            FrameReader frames = new FrameReader(new BufferedInputStream(socket.getInputStream()));
             DataOutputStream out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream()));
-            byte[] request;
-            while ((request = frames.readFrame()) != null) {
-                byte[] response = router.route(request);
+            while (!login.hasFailed()) {
+                // Strangers cannot make the broker reserve much memory.
+                byte[] request = frames.readFrame(login.isComplete() ? limits.maxRequestBytes()
+                        : Math.min(limits.maxRequestBytes(), MAX_BYTES_BEFORE_LOGIN));
+                if (request == null) {
+                    return;
+                }
+                byte[] response = router.route(request, login);
                 if (response != null) {
                     out.writeInt(response.length);
                     out.write(response);

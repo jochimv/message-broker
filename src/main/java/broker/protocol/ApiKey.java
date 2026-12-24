@@ -15,6 +15,8 @@ public enum ApiKey {
     SYNC_GROUP(14, 0, 3),
     DESCRIBE_GROUPS(15, 0, 4),
     LIST_GROUPS(16, 0, 2),
+    /** The older version 0 continues without request headers, which is not supported. */
+    SASL_HANDSHAKE(17, 1, 1),
     API_VERSIONS(18, 0, 3, 3),
     CREATE_TOPICS(19, 2, 4),
     DELETE_TOPICS(20, 1, 3),
@@ -25,6 +27,7 @@ public enum ApiKey {
     END_TXN(26, 0, 2),
     TXN_OFFSET_COMMIT(28, 0, 3, 3),
     DESCRIBE_CONFIGS(32, 1, 3),
+    SASL_AUTHENTICATE(36, 0, 1),
     CREATE_PARTITIONS(37, 0, 1),
     DELETE_GROUPS(42, 0, 1),
     INCREMENTAL_ALTER_CONFIGS(44, 0, 0);

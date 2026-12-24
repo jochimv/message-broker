@@ -16,6 +16,7 @@ import broker.handler.GroupHandler;
 import broker.handler.GroupOffsetsHandler;
 import broker.handler.InitProducerIdHandler;
 import broker.handler.ListOffsetsHandler;
+import broker.handler.Login;
 import broker.handler.MetadataHandler;
 import broker.handler.ProduceHandler;
 import broker.handler.Stores;
@@ -51,6 +52,8 @@ import broker.protocol.ProduceRequest;
 import broker.protocol.ProduceResponse;
 import broker.protocol.ProtocolException;
 import broker.protocol.RequestHeader;
+import broker.protocol.SaslAuthenticateRequest;
+import broker.protocol.SaslHandshakeRequest;
 import broker.protocol.SyncGroupRequest;
 import broker.protocol.TxnOffsetCommitRequest;
 import broker.topic.PartitionLogs;
@@ -101,15 +104,19 @@ public final class RequestRouter {
     }
 
     /**
+     * @param login of the connection that the request came from
      * @return the response without its length, or null if the client does not want one
      * @throws ProtocolException if the request is malformed or cannot be answered
      */
-    byte[] route(byte[] frame) {
+    byte[] route(byte[] frame, Login login) {
         ByteReader in = new ByteReader(frame);
         RequestHeader header = RequestHeader.read(in);
         ApiKey api = ApiKey.forId(header.apiKey());
         if (api == null) {
             throw new ProtocolException("Unsupported API key " + header.apiKey());
+        }
+        if (!login.allows(api)) {
+            throw new ProtocolException(api + " without a login");
         }
 
         ByteWriter out = new ByteWriter();
@@ -244,6 +251,16 @@ public final class RequestRouter {
                 DeleteRecordsRequest request = DeleteRecordsRequest.read(in);
                 in.expectEnd();
                 deleteRecordsHandler.handle(request).write(out);
+            }
+            case SASL_HANDSHAKE -> {
+                SaslHandshakeRequest request = SaslHandshakeRequest.read(in);
+                in.expectEnd();
+                login.handshake(request).write(out);
+            }
+            case SASL_AUTHENTICATE -> {
+                SaslAuthenticateRequest request = SaslAuthenticateRequest.read(in);
+                in.expectEnd();
+                login.authenticate(request).write(out, version);
             }
             case CREATE_PARTITIONS -> {
                 CreatePartitionsRequest request = CreatePartitionsRequest.read(in);

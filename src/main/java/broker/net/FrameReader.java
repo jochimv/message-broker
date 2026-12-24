@@ -9,11 +9,9 @@ import java.io.InputStream;
 /** Splits a byte stream into frames: a 4-byte big-endian length, then that many bytes. */
 final class FrameReader {
     private final DataInputStream in;
-    private final int maxFrameBytes;
 
-    FrameReader(InputStream in, int maxFrameBytes) {
+    FrameReader(InputStream in) {
         this.in = new DataInputStream(in);
-        this.maxFrameBytes = maxFrameBytes;
     }
 
     /**
@@ -23,7 +21,7 @@ final class FrameReader {
      * @throws ProtocolException if the length is negative or over the maximum
      * @throws EOFException if the stream ends inside a frame
      */
-    byte[] readFrame() throws IOException {
+    byte[] readFrame(int maxFrameBytes) throws IOException {
         int firstByte = in.read();
         if (firstByte == -1) {
             return null;

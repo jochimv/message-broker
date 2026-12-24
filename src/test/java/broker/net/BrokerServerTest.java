@@ -31,11 +31,11 @@ class BrokerServerTest {
     private static final int IDLE_MILLIS = 1500;
     private static final ConnectionLimits LIMITS = new ConnectionLimits(1000, MAX_CONNECTIONS, IDLE_MILLIS);
     /** The supported list: entry count, then key, minimum and maximum version of each entry. */
-    private static final String APIS = ("0000001a 0000 0003 0008 0001 0004 000b 0002 0001 0005 0003 0001 0008 "
+    private static final String APIS = ("0000001c 0000 0003 0008 0001 0004 000b 0002 0001 0005 0003 0001 0008 "
             + "0008 0002 0007 0009 0001 0005 000a 0000 0002 000b 0000 0005 "
-            + "000c 0000 0003 000d 0000 0003 000e 0000 0003 000f 0000 0004 0010 0000 0002 "
+            + "000c 0000 0003 000d 0000 0003 000e 0000 0003 000f 0000 0004 0010 0000 0002 0011 0001 0001 "
             + "0012 0000 0003 0013 0002 0004 0014 0001 0003 0015 0000 0001 0016 0000 0001 0018 0000 0002 0019 0000 0002 "
-            + "001a 0000 0002 001c 0000 0003 0020 0001 0003 0025 0000 0001 "
+            + "001a 0000 0002 001c 0000 0003 0020 0001 0003 0024 0000 0001 0025 0000 0001 "
             + "002a 0000 0001 002c 0000 0000").replace(" ", "");
 
     @TempDir
@@ -46,7 +46,7 @@ class BrokerServerTest {
 
     @BeforeEach
     void startServer() throws IOException {
-        server = BrokerServer.bind("127.0.0.1", 0, LIMITS, null);
+        server = BrokerServer.bind("127.0.0.1", 0, LIMITS, Security.NONE);
         stores = Stores.open(dir, LogSettings.flushAlways(1_000_000), 60_000);
         server.start(new RequestRouter(new BrokerIdentity(0, "localhost", server.port()), stores, Retention.FOREVER));
     }
@@ -132,7 +132,7 @@ class BrokerServerTest {
     @Test
     void manyClientsCanConnectBeforeTheServerAcceptsThem() throws IOException {
         List<Socket> clients = new ArrayList<>();
-        try (BrokerServer notStarted = BrokerServer.bind("127.0.0.1", 0, LIMITS, null)) {
+        try (BrokerServer notStarted = BrokerServer.bind("127.0.0.1", 0, LIMITS, Security.NONE)) {
             for (int i = 0; i < 150; i++) {
                 clients.add(new Socket("127.0.0.1", notStarted.port()));
             }

@@ -20,7 +20,7 @@ class BrokerConfigTest {
     @Test
     void defaults() throws IOException {
         assertEquals(new BrokerConfig("127.0.0.1", 9092, "127.0.0.1", 0, Path.of("data"), LogSettings.flushAlways(134_217_728),
-                        Retention.FOREVER, 60_000, 604_800_000, new ConnectionLimits(104_857_600, 10_000, 600_000), null),
+                        Retention.FOREVER, 60_000, 604_800_000, new ConnectionLimits(104_857_600, 10_000, 600_000), null, null),
                 BrokerConfig.load());
     }
 
@@ -29,7 +29,7 @@ class BrokerConfigTest {
         Path file = Files.writeString(dir.resolve("broker.properties"),
                 "listen.host=0.0.0.0\nlisten.port=1000\nadvertised.host=example.org\nadvertised.port=3000\n");
         assertEquals(new BrokerConfig("0.0.0.0", 2000, "example.org", 3000, Path.of("elsewhere"), LogSettings.flushAlways(134_217_728),
-                        Retention.FOREVER, 60_000, 604_800_000, new ConnectionLimits(104_857_600, 10_000, 600_000), null),
+                        Retention.FOREVER, 60_000, 604_800_000, new ConnectionLimits(104_857_600, 10_000, 600_000), null, null),
                 BrokerConfig.load("--listen.port=2000", "--config=" + file, "--data.dir=elsewhere"));
     }
 

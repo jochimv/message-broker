@@ -20,10 +20,10 @@ class FrameReaderTest {
     @Test
     void readsSeveralFramesFromOneStream() throws IOException {
         FrameReader reader = reader("00000002 aabb 00000000 00000001 cc");
-        assertArrayEquals(bytes("aabb"), reader.readFrame());
-        assertArrayEquals(new byte[0], reader.readFrame());
-        assertArrayEquals(bytes("cc"), reader.readFrame());
-        assertNull(reader.readFrame());
+        assertArrayEquals(bytes("aabb"), reader.readFrame(MAX));
+        assertArrayEquals(new byte[0], reader.readFrame(MAX));
+        assertArrayEquals(bytes("cc"), reader.readFrame(MAX));
+        assertNull(reader.readFrame(MAX));
     }
 
     @Test
@@ -34,31 +34,31 @@ class FrameReaderTest {
                 return super.read(target, offset, Math.min(length, 1));
             }
         };
-        FrameReader reader = new FrameReader(slow, MAX);
-        assertArrayEquals(bytes("aabbcc"), reader.readFrame());
-        assertArrayEquals(bytes("dd"), reader.readFrame());
-        assertNull(reader.readFrame());
+        FrameReader reader = new FrameReader(slow);
+        assertArrayEquals(bytes("aabbcc"), reader.readFrame(MAX));
+        assertArrayEquals(bytes("dd"), reader.readFrame(MAX));
+        assertNull(reader.readFrame(MAX));
     }
 
     @Test
     void acceptsAFrameOfExactlyTheMaximumSize() throws IOException {
-        assertArrayEquals(bytes("0102030405060708"), reader("00000008 0102030405060708").readFrame());
+        assertArrayEquals(bytes("0102030405060708"), reader("00000008 0102030405060708").readFrame(MAX));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"00000009", "7fffffff", "ffffffff", "80000000"})
     void rejectsLengthsOutsideTheLimit(String length) {
-        assertThrows(ProtocolException.class, () -> reader(length).readFrame());
+        assertThrows(ProtocolException.class, () -> reader(length).readFrame(MAX));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"00", "000000", "00000003", "00000003 aabb"})
     void reportsAStreamThatEndsInsideAFrame(String hex) {
-        assertThrows(EOFException.class, () -> reader(hex).readFrame());
+        assertThrows(EOFException.class, () -> reader(hex).readFrame(MAX));
     }
 
     private static FrameReader reader(String hex) {
-        return new FrameReader(new ByteArrayInputStream(bytes(hex)), MAX);
+        return new FrameReader(new ByteArrayInputStream(bytes(hex)));
     }
 
     private static byte[] bytes(String hex) {

@@ -68,6 +68,7 @@ the file.
 | `transactional.id.expiration.ms` | `604800000` | Forget a `transactional.id` that was not used for this long, counted from the start of the broker at the earliest |
 | `tls.keystore` | no encryption | PKCS #12 file with the private key and certificate of the broker. All clients then have to use TLS |
 | `tls.keystore.password` | | Its password. Put this in the settings file, because other users of the machine can see arguments |
+| `users.file` | everybody | Only users in this file may connect, see below |
 | `request.max.bytes` | `104857600` | Larger requests close the connection |
 | `connections.max` | `10000` | Further clients are turned away |
 | `connections.max.idle.ms` | `600000` | Close a connection when its client sends nothing for this long |
@@ -75,6 +76,27 @@ the file.
 Old messages are deleted in whole files, and the newest file of a partition always stays. So a partition can keep up
 to `segment.max.bytes` more than the limits say. A topic can have its own `retention.ms` and `retention.bytes`, where
 -1 means no limit. No other topic settings are supported.
+
+### Encryption and logins
+
+Create a key with the tool that comes with the JDK. The names after `SAN=` are those that clients connect to:
+
+```
+keytool -genkeypair -alias broker -keyalg RSA -dname CN=broker -ext "SAN=DNS:localhost,IP:127.0.0.1" -validity 365 -storetype PKCS12 -keystore broker.p12
+keytool -exportcert -rfc -alias broker -keystore broker.p12 -file broker.pem
+```
+
+Start the broker with `tls.keystore=broker.p12` and `tls.keystore.password`. Clients need `broker.pem`, for example
+as `ssl.ca.location`. Never give them the `.p12` file.
+
+This adds a user or changes the password. It asks for the password, and the file does not contain it:
+
+```
+java -jar target/broker.jar add-user users.txt ann
+```
+
+With `users.file=users.txt`, clients have to log in with `SCRAM-SHA-256`, or with `PLAIN` if the connection is
+encrypted. The file is read when the broker starts. Every user may do everything.
 
 ## Supported requests
 
@@ -93,6 +115,7 @@ to `segment.max.bytes` more than the limits say. A topic can have its own `reten
 | SyncGroup | 0 to 3 |
 | DescribeGroups | 0 to 4 |
 | ListGroups | 0 to 2 |
+| SaslHandshake | 1 |
 | ApiVersions | 0 to 3 |
 | CreateTopics | 2 to 4 |
 | DeleteTopics | 1 to 3 |
@@ -103,6 +126,7 @@ to `segment.max.bytes` more than the limits say. A topic can have its own `reten
 | EndTxn | 0 to 2 |
 | TxnOffsetCommit | 0 to 3 |
 | DescribeConfigs | 1 to 3 |
+| SaslAuthenticate | 0 to 1 |
 | CreatePartitions | 0 to 1 |
 | DeleteGroups | 0 to 1 |
 | IncrementalAlterConfigs | 0 |
@@ -115,7 +139,8 @@ to `segment.max.bytes` more than the limits say. A topic can have its own `reten
 - By default there are no limits for old messages, so the disk fills up eventually.
 - Looking up an offset by time finds the right batch, not the exact message in it, so a reader can get a few older
   messages first.
-- Encryption is optional, and there is no authentication. Do not make the broker reachable from the internet.
+- Encryption and logins are off by default, and nobody has reviewed them. Do not make the broker reachable from the
+  internet.
 - Many large requests at the same time can use up the memory.
 - Starting reads and checks every stored message, so it takes longer the more data there is.
 - If a message in an older file is damaged, that partition stays unavailable. The log says which file it is.
@@ -141,6 +166,7 @@ python src/test/python/groups.py               # consumer groups
 python src/test/python/times.py                # finds messages by time
 python src/test/python/transactions.py         # copies messages exactly once, and kills the broker meanwhile
 python src/test/python/tls.py                  # encrypted connections
+python src/test/python/login.py                # users and passwords
 python src/test/python/crash.py 200            # kills the broker 200 times and checks the data
 ```
 
@@ -151,6 +177,7 @@ python src/test/python/crash.py 200            # kills the broker 200 times and 
 | Package | Responsibility |
 |---|---|
 | `broker.app` | Settings and startup |
+| `broker.auth` | Users and how they prove who they are |
 | `broker.net` | Connections, one virtual thread each, and splitting them into requests |
 | `broker.protocol` | Reading requests and writing responses, for each version |
 | `broker.handler` | What each request does |

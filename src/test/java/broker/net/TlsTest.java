@@ -43,7 +43,7 @@ class TlsTest {
         keyStore = TestKeys.create(dir);
         stores = Stores.open(dir.resolve("data"), LogSettings.flushAlways(1_000_000), 60_000);
         server = BrokerServer.bind("127.0.0.1", 0, new ConnectionLimits(1000, 10, 300),
-                Tls.load(keyStore, TestKeys.PASSWORD));
+                new Security(Tls.load(keyStore, TestKeys.PASSWORD), null));
         server.start(new RequestRouter(new BrokerIdentity(0, "localhost", server.port()), stores, Retention.FOREVER));
     }
 
