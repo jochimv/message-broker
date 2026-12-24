@@ -144,6 +144,8 @@ encrypted. The file is read when the broker starts. Every user may do everything
 - Large requests and responses each use at most about a quarter of Java's memory (`-Xmx`). When it runs short, readers
   get fewer messages at once and senders wait. A single request or batch larger than that is still accepted, so give
   Java several times the size of the largest message.
+- On the same Windows computer, the Python client (librdkafka 2.16.0) reads large messages at only about 110 MB/s. It
+  reaches 700 MB/s when the answers come half a millisecond later, so the client seems to handle early answers badly.
 - Starting reads and checks every stored message, so it takes longer the more data there is.
 - If a message in an older file is damaged, that partition stays unavailable. The log says which file it is.
 - Development and testing happened on Windows so far, although Linux is the intended platform.
