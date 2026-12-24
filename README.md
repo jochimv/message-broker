@@ -66,6 +66,8 @@ the file.
 | `retention.bytes` | keep forever | Delete the oldest messages of a partition that has more than this |
 | `retention.check.interval.ms` | `60000` | How often old messages are deleted |
 | `transactional.id.expiration.ms` | `604800000` | Forget a `transactional.id` that was not used for this long, counted from the start of the broker at the earliest |
+| `tls.keystore` | no encryption | PKCS #12 file with the private key and certificate of the broker. All clients then have to use TLS |
+| `tls.keystore.password` | | Its password. Put this in the settings file, because other users of the machine can see arguments |
 | `request.max.bytes` | `104857600` | Larger requests close the connection |
 | `connections.max` | `10000` | Further clients are turned away |
 | `connections.max.idle.ms` | `600000` | Close a connection when its client sends nothing for this long |
@@ -113,7 +115,7 @@ to `segment.max.bytes` more than the limits say. A topic can have its own `reten
 - By default there are no limits for old messages, so the disk fills up eventually.
 - Looking up an offset by time finds the right batch, not the exact message in it, so a reader can get a few older
   messages first.
-- There is no encryption and no authentication. Do not make the broker reachable from the internet.
+- Encryption is optional, and there is no authentication. Do not make the broker reachable from the internet.
 - Many large requests at the same time can use up the memory.
 - Starting reads and checks every stored message, so it takes longer the more data there is.
 - If a message in an older file is damaged, that partition stays unavailable. The log says which file it is.
@@ -138,6 +140,7 @@ python src/test/python/retention.py            # deletes old messages, and kills
 python src/test/python/groups.py               # consumer groups
 python src/test/python/times.py                # finds messages by time
 python src/test/python/transactions.py         # copies messages exactly once, and kills the broker meanwhile
+python src/test/python/tls.py                  # encrypted connections
 python src/test/python/crash.py 200            # kills the broker 200 times and checks the data
 ```
 

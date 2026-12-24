@@ -46,7 +46,7 @@ class BrokerServerTest {
 
     @BeforeEach
     void startServer() throws IOException {
-        server = BrokerServer.bind("127.0.0.1", 0, LIMITS);
+        server = BrokerServer.bind("127.0.0.1", 0, LIMITS, null);
         stores = Stores.open(dir, LogSettings.flushAlways(1_000_000), 60_000);
         server.start(new RequestRouter(new BrokerIdentity(0, "localhost", server.port()), stores, Retention.FOREVER));
     }
@@ -132,7 +132,7 @@ class BrokerServerTest {
     @Test
     void manyClientsCanConnectBeforeTheServerAcceptsThem() throws IOException {
         List<Socket> clients = new ArrayList<>();
-        try (BrokerServer notStarted = BrokerServer.bind("127.0.0.1", 0, LIMITS)) {
+        try (BrokerServer notStarted = BrokerServer.bind("127.0.0.1", 0, LIMITS, null)) {
             for (int i = 0; i < 150; i++) {
                 clients.add(new Socket("127.0.0.1", notStarted.port()));
             }

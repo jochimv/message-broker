@@ -1,9 +1,11 @@
 package broker.app;
 
+import broker.app.BrokerConfig.KeyStoreFile;
 import broker.handler.BrokerIdentity;
 import broker.handler.Stores;
 import broker.net.BrokerServer;
 import broker.net.RequestRouter;
+import broker.net.Tls;
 import java.io.IOException;
 
 /** A running broker: opens the data, then serves clients until closed. */
@@ -22,6 +24,8 @@ public final class Broker implements AutoCloseable {
 
     @SuppressWarnings("try") // some resources are only listed to be closed
     public static Broker start(BrokerConfig config) throws IOException {
+        KeyStoreFile keys = config.tlsKeyStore();
+        Tls tls = keys == null ? null : Tls.load(keys.file(), keys.password());
         DirectoryLock lock = DirectoryLock.acquire(config.dataDir());
         Stores stores = null;
         try {
@@ -29,7 +33,7 @@ public final class Broker implements AutoCloseable {
             stores.logs().deleteOldMessagesRegularly(config.retention(), config.retentionCheckMillis());
             // Bound before the rest, because the advertised port may be the one chosen by the system.
             BrokerServer server =
-                    BrokerServer.bind(config.listenHost(), config.listenPort(), config.connectionLimits());
+                    BrokerServer.bind(config.listenHost(), config.listenPort(), config.connectionLimits(), tls);
             int advertisedPort = config.advertisedPort() == 0 ? server.port() : config.advertisedPort();
             BrokerIdentity identity = new BrokerIdentity(BROKER_ID, config.advertisedHost(), advertisedPort);
             server.start(new RequestRouter(identity, stores, config.retention()));

@@ -31,7 +31,7 @@ def check(address, start, end):
     if limits != (start, end):
         raise AssertionError(f"expected offsets {(start, end)}, got {limits}")
     consumer.assign([TopicPartition("t", 0, max(0, start - 5))])  # deleted offsets lead to the start
-    for expected in range(max(0, start - 5) if start == 0 else start, end):
+    for expected in range(start, end):
         message = consumer.poll(10)
         if message is None or message.error() or (message.offset(), int(message.value())) != (expected, expected):
             raise AssertionError(f"expected message {expected}, got {message and (message.error(), message.value())}")

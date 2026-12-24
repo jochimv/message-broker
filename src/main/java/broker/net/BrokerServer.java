@@ -12,6 +12,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import javax.net.ssl.SSLException;
 
 /** Accepts connections and serves each one on its own virtual thread. */
 public final class BrokerServer implements AutoCloseable {
@@ -22,15 +23,21 @@ public final class BrokerServer implements AutoCloseable {
 
     private final ServerSocket listener;
     private final ConnectionLimits limits;
+    private final Tls tls; // null without encryption
     private final Set<Socket> connections = ConcurrentHashMap.newKeySet();
 
-    private BrokerServer(ServerSocket listener, ConnectionLimits limits) {
+    private BrokerServer(ServerSocket listener, ConnectionLimits limits, Tls tls) {
         this.listener = listener;
         this.limits = limits;
+        this.tls = tls;
     }
 
-    /** Reserves the address. Clients wait until {@link #start}. Port 0 picks a free port, see {@link #port()}. */
-    public static BrokerServer bind(String host, int port, ConnectionLimits limits) throws IOException {
+    /**
+     * Reserves the address. Clients wait until {@link #start}. Port 0 picks a free port, see {@link #port()}.
+     *
+     * @param tls null to accept connections without encryption
+     */
+    public static BrokerServer bind(String host, int port, ConnectionLimits limits, Tls tls) throws IOException {
         InetSocketAddress address = new InetSocketAddress(host, port);
         if (address.isUnresolved()) {
             throw new IOException("Cannot resolve listen host " + host);
@@ -42,7 +49,7 @@ public final class BrokerServer implements AutoCloseable {
             listener.close();
             throw new IOException("Cannot listen on " + host + ":" + port + ": " + e.getMessage(), e);
         }
-        return new BrokerServer(listener, limits);
+        return new BrokerServer(listener, limits, tls);
     }
 
     /** Starts answering requests. */
@@ -89,11 +96,11 @@ public final class BrokerServer implements AutoCloseable {
     }
 
     /** Handles one request at a time, which keeps the responses in request order. */
-    private void serve(Socket socket, RequestRouter router) {
-        String peer = String.valueOf(socket.getRemoteSocketAddress());
-        try (socket) {
-            socket.setTcpNoDelay(true);
-            socket.setSoTimeout(limits.idleMillis()); // only limits reading, not the time a request takes
+    private void serve(Socket accepted, RequestRouter router) {
+        String peer = String.valueOf(accepted.getRemoteSocketAddress());
+        try (accepted; Socket socket = tls == null ? accepted : tls.encrypt(accepted)) {
+            accepted.setTcpNoDelay(true);
+            accepted.setSoTimeout(limits.idleMillis()); // only limits reading, not the time a request takes
             FrameReader frames =
                     new FrameReader(new BufferedInputStream(socket.getInputStream()), limits.maxRequestBytes());
             DataOutputStream out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream()));
@@ -108,12 +115,14 @@ public final class BrokerServer implements AutoCloseable {
             }
         } catch (ProtocolException e) {
             LOG.log(Level.WARNING, "Closing connection from {0}: {1}", peer, e.getMessage());
+        } catch (SSLException e) {
+            LOG.log(Level.WARNING, "No encrypted connection with {0}: {1}", peer, e.getMessage());
         } catch (IOException e) {
             LOG.log(Level.DEBUG, "Connection from {0} ended: {1}", peer, e.getMessage());
         } catch (RuntimeException e) {
             LOG.log(Level.ERROR, "Closing connection from " + peer + " after an internal error", e);
         } finally {
-            connections.remove(socket);
+            connections.remove(accepted);
         }
     }
 
