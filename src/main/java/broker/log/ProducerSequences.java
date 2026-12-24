@@ -13,7 +13,7 @@ import java.util.Map;
  */
 final class ProducerSequences {
     /** Clients have at most this many unanswered requests, so no older batch is ever sent again. */
-    private static final int REMEMBERED_BATCHES = 5;
+    static final int REMEMBERED_BATCHES = 5;
 
     private record StoredBatch(int firstSequence, int lastSequence, long baseOffset) {
     }

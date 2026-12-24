@@ -68,7 +68,7 @@ class CreateTopicsHandlerTest {
         assertRefused(ErrorCode.INVALID_PARTITIONS, topic("a", Integer.MAX_VALUE, 1));
         assertRefused(ErrorCode.INVALID_REPLICATION_FACTOR, topic("a", 1, 0));
         assertRefused(ErrorCode.INVALID_REPLICATION_FACTOR, topic("a", 1, 2));
-        for (Config config : List.of(new Config("cleanup.policy", "compact"), new Config("retention.ms", "x"),
+        for (Config config : List.of(new Config("cleanup.policy", "compact,delete"), new Config("retention.ms", "x"),
                 new Config("retention.ms", "-2"))) {
             assertRefused(ErrorCode.INVALID_CONFIG, new NewTopic("a", 1, (short) 1, List.of(), List.of(config)));
         }

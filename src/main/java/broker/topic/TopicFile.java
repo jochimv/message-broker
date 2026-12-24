@@ -77,7 +77,7 @@ final class TopicFile {
         StringBuilder line = new StringBuilder(topic.name()).append(' ').append(topic.partitionCount());
         for (String name : TopicSettings.NAMES) {
             if (topic.settings().isSet(name)) {
-                line.append(' ').append(name).append('=').append(topic.settings().values().get(name));
+                line.append(' ').append(name).append('=').append(topic.settings().text(name));
             }
         }
         return line.toString();

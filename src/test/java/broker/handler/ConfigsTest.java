@@ -42,10 +42,13 @@ class ConfigsTest {
 
     @Test
     void changesAreVisibleAndCanBeUndone() {
-        assertEquals(List.of(new Entry("retention.ms", "5000", false), new Entry("retention.bytes", "-1", false)),
+        assertEquals(List.of(new Entry("retention.ms", "5000", false), new Entry("retention.bytes", "-1", false),
+                        new Entry("cleanup.policy", "delete", false)),
                 describe(TOPIC, null).entries());
-        assertEquals(ErrorCode.NONE, alter(TOPIC, false, set("retention.ms", "-1"), set("retention.bytes", "9")));
-        assertEquals(List.of(new Entry("retention.ms", "-1", true), new Entry("retention.bytes", "9", true)),
+        assertEquals(ErrorCode.NONE, alter(TOPIC, false, set("retention.ms", "-1"), set("retention.bytes", "9"),
+                set("cleanup.policy", "compact")));
+        assertEquals(List.of(new Entry("retention.ms", "-1", true), new Entry("retention.bytes", "9", true),
+                        new Entry("cleanup.policy", "compact", true)),
                 describe(TOPIC, null).entries());
         assertEquals(ErrorCode.NONE,
                 alter(TOPIC, false, new AlterConfigsRequest.Entry("retention.ms", AlterConfigsRequest.DELETE, null)));

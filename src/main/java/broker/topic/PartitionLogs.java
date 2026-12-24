@@ -28,6 +28,10 @@ public final class PartitionLogs implements AutoCloseable {
     /** More would mostly wait for the disk. */
     private static final int MAX_OPENING_THREADS = 8;
 
+    /** A key needs about 128 bytes during a compaction. All keys together may use a sixteenth of the memory. */
+    private static final int MAX_COMPACTION_KEYS =
+            Math.clamp(Runtime.getRuntime().maxMemory() / 16 / 128, 1000, 100_000_000);
+
     private record Key(String topic, int partition) {
     }
 
@@ -96,11 +100,12 @@ public final class PartitionLogs implements AutoCloseable {
             return; // it is being deleted
         }
         Retention retention = topic.settings().retention(ofBroker);
-        if (retention.equals(Retention.FOREVER)) {
-            return;
-        }
         try {
-            log.deleteOldMessages(retention, System.currentTimeMillis());
+            if (topic.settings().isCompacted()) {
+                log.compact(System.currentTimeMillis(), MAX_COMPACTION_KEYS);
+            } else if (!retention.equals(Retention.FOREVER)) {
+                log.deleteOldMessages(retention, System.currentTimeMillis());
+            }
         } catch (ClosedChannelException e) {
             LOG.log(Level.DEBUG, "Closed while deleting old messages");
         } catch (IOException e) {

@@ -78,7 +78,14 @@ the file.
 
 Old messages are deleted in whole files, and the newest file of a partition always stays. So a partition can keep up
 to `segment.max.bytes` more than the limits say. A topic can have its own `retention.ms` and `retention.bytes`, where
--1 means no limit. No other topic settings are supported.
+-1 means no limit.
+
+A topic with `cleanup.policy=compact` keeps the latest message of each key instead, no matter how old it is. A message
+without a value deletes its key, and disappears itself after a day. The newest file of a partition is never compacted,
+and the others only when at least half of their data is new. Messages in transactions, or compressed with something
+other than gzip, are not compacted and do not replace older ones.
+
+No other topic settings are supported.
 
 ### Encryption and logins
 
@@ -176,6 +183,7 @@ python src/test/python/delete_messages.py      # deletes messages, and kills the
 python src/test/python/messages.py             # 100,000 messages with each compression type
 python src/test/python/concurrent_clients.py   # several producers and readers at the same time
 python src/test/python/retention.py            # deletes old messages, and kills the broker meanwhile
+python src/test/python/compact.py              # compacts topics, and kills the broker meanwhile
 python src/test/python/groups.py               # consumer groups
 python src/test/python/times.py                # finds messages by time
 python src/test/python/memory.py               # many large messages, and clients that get stuck

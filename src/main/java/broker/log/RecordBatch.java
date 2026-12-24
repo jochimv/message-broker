@@ -88,9 +88,48 @@ record RecordBatch(long baseOffset, long totalBytes, int leaderEpoch, byte magic
         batch.put(HEADER_BYTES, MARKER_RECORD_START);
         batch.putShort(MARKER_TYPE_AT, (short) (committed ? 1 : 0));
         batch.put(MARKER_TYPE_AT + Short.BYTES, MARKER_RECORD_END);
+        updateCrc(batch);
+        return batch;
+    }
+
+    private static void updateCrc(ByteBuffer batch) {
         CRC32C crc = new CRC32C();
-        crc.update(batch.slice(ATTRIBUTES_AT, size - ATTRIBUTES_AT));
+        crc.update(batch.slice(ATTRIBUTES_AT, batch.capacity() - ATTRIBUTES_AT));
         batch.putInt(CRC_AT, (int) crc.getValue());
+    }
+
+    /** Returns a batch with other records but the same offsets, times, producer and compression. */
+    static byte[] withRecords(byte[] header, int recordCount, byte[] records) {
+        ByteBuffer batch = ByteBuffer.allocate(HEADER_BYTES + records.length);
+        batch.put(0, header, 0, HEADER_BYTES);
+        batch.put(HEADER_BYTES, records);
+        batch.putInt(LENGTH_AT, batch.capacity() - BYTES_BEFORE_LENGTH_COUNTS);
+        batch.putInt(RECORD_COUNT_AT, recordCount);
+        updateCrc(batch);
+        return batch.array();
+    }
+
+    /** Returns a batch that has no records any more, but covers the same offsets. */
+    static byte[] withoutRecords(byte[] header) {
+        ByteBuffer changed = ByteBuffer.wrap(header.clone());
+        short attributes = changed.getShort(ATTRIBUTES_AT);
+        changed.putShort(ATTRIBUTES_AT, (short) (attributes & ~COMPRESSION_MASK)); // compressed nothing is not empty
+        return withRecords(changed.array(), 0, new byte[0]);
+    }
+
+    /** Creates a batch without records that covers these offsets. */
+    static ByteBuffer empty(long baseOffset, long nextOffset, long time) {
+        ByteBuffer batch = ByteBuffer.allocate(HEADER_BYTES);
+        batch.putInt(LENGTH_AT, HEADER_BYTES - BYTES_BEFORE_LENGTH_COUNTS);
+        batch.put(MAGIC_AT, MAGIC);
+        batch.putInt(LAST_OFFSET_DELTA_AT, Math.toIntExact(nextOffset - baseOffset - 1));
+        batch.putLong(FIRST_TIMESTAMP_AT, time);
+        batch.putLong(MAX_TIMESTAMP_AT, time);
+        batch.putLong(PRODUCER_ID_AT, -1);
+        batch.putShort(PRODUCER_EPOCH_AT, (short) -1);
+        batch.putInt(BASE_SEQUENCE_AT, -1);
+        updateCrc(batch);
+        assign(batch, 0, baseOffset, PartitionLog.LEADER_EPOCH);
         return batch;
     }
 

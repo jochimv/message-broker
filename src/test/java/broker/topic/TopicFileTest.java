@@ -21,7 +21,8 @@ class TopicFileTest {
 
     @Test
     void settingsAreKept() throws IOException {
-        TopicSettings settings = TopicSettings.DEFAULT.with("retention.bytes", "5000").with("retention.ms", "-1");
+        TopicSettings settings = TopicSettings.DEFAULT.with("retention.bytes", "5000").with("retention.ms", "-1")
+                .with("cleanup.policy", "compact");
         List<Topic> topics = List.of(new Topic("a", 1, settings), new Topic("b", 2));
         List<Topic> deleting = List.of(new Topic("c", 3, settings));
         new TopicFile(dir).save(topics, deleting);

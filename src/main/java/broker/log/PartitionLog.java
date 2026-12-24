@@ -8,6 +8,8 @@ import java.nio.channels.ClosedChannelException;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -26,6 +28,8 @@ public final class PartitionLog implements AutoCloseable {
     private static final Logger LOG = System.getLogger(PartitionLog.class.getName());
     private static final int MAX_PRODUCERS = 10_000;
     private static final String START_FILE = "start.meta";
+    private static final String COMPACTING_SUFFIX = ".compacting";
+    private static final int MAX_READ_ATTEMPTS = 100;
 
     /** An offset and the time of the message there. */
     public record OffsetAndTime(long offset, long time) {
@@ -51,6 +55,8 @@ public final class PartitionLog implements AutoCloseable {
     private boolean failed; // guarded by appendLock
     private boolean unflushed; // guarded by appendLock
     private boolean closed; // guarded by appendLock
+    /** Messages before this offset are compacted. Only used by {@link #compact}. */
+    private long compactedTo;
 
     private PartitionLog(Path directory, LogSettings settings, FileOpener opener) {
         this.opener = opener;
@@ -86,7 +92,13 @@ public final class PartitionLog implements AutoCloseable {
         String startName = Segment.fileName(startOffset);
         List<Path> files;
         try (Stream<Path> entries = Files.list(directory)) {
-            files = new ArrayList<>(entries.filter(Segment::isSegmentFile).sorted().toList());
+            List<Path> all = entries.sorted().toList();
+            files = new ArrayList<>(all.stream().filter(Segment::isSegmentFile).toList());
+            for (Path file : all) {
+                if (isCompacting(file)) {
+                    Files.delete(file); // a crash interrupted it, and the original is still there
+                }
+            }
         }
         while (files.size() > 1 && files.get(1).getFileName().toString().compareTo(startName) <= 0) {
             Files.delete(files.remove(0)); // a crash interrupted its deletion
@@ -184,6 +196,127 @@ public final class PartitionLog implements AutoCloseable {
                 flushIfNeeded(); // after a power loss, the log must not end before its start
                 moveStart(offset);
             }
+        } finally {
+            appendLock.unlock();
+        }
+    }
+
+    /**
+     * Deletes messages when a later one has the same key. The file that is written to stays as it is. To avoid
+     * copying the same data all the time, this only happens when at least half of the other files are new. Must not
+     * run twice at the same time.
+     *
+     * @param maxKeys about how many different keys fit in memory; more need several calls
+     * @return the number of files that changed
+     */
+    public int compact(long nowMillis, int maxKeys) throws IOException {
+        List<Segment> complete = new ArrayList<>(segments.values());
+        complete.remove(complete.size() - 1);
+        long newBytes = 0;
+        long oldBytes = 0;
+        for (Segment segment : complete) {
+            Long next = segments.higherKey(segment.baseOffset());
+            if (next != null && next > compactedTo) {
+                newBytes += segment.size();
+            } else {
+                oldBytes += segment.size();
+            }
+        }
+        if (newBytes == 0 || newBytes < oldBytes) {
+            return 0;
+        }
+        Compaction compaction = new Compaction(maxKeys, nowMillis);
+        int count = 0;
+        try {
+            for (Segment segment : complete) {
+                compaction.learn(segment, compactedTo);
+            }
+            for (Segment segment : complete) {
+                if (segment.baseOffset() < compaction.learnedTo() && compact(segment, compaction)) {
+                    count++;
+                }
+            }
+        } catch (ClosedChannelException e) {
+            if (segments.get(complete.get(0).baseOffset()) == complete.get(0)) {
+                throw e;
+            }
+            return count; // old messages were deleted meanwhile, so the next call tries again
+        }
+        compactedTo = compaction.learnedTo();
+        return count;
+    }
+
+    private boolean compact(Segment segment, Compaction compaction) throws IOException {
+        Path file = segment.file();
+        Path copy = file.resolveSibling(file.getFileName() + COMPACTING_SUFFIX);
+        try {
+            boolean changed;
+            try (FileChannel target = FileChannel.open(copy, StandardOpenOption.CREATE,
+                    StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)) {
+                changed = compaction.rewrite(segment, target);
+                if (changed) {
+                    target.force(true);
+                }
+            }
+            if (changed) {
+                replace(segment, copy);
+            }
+            return changed;
+        } finally {
+            Files.deleteIfExists(copy);
+        }
+    }
+
+    /** Readers that use the old segment get a {@link ClosedChannelException} and wait for the lock. */
+    private void replace(Segment segment, Path copy) throws IOException {
+        appendLock.lock();
+        try {
+            requireUsable();
+            if (segments.get(segment.baseOffset()) != segment) {
+                throw new ClosedChannelException(); // deleted meanwhile
+            }
+            segment.close(); // Windows cannot replace an open file
+            IOException failure = null;
+            try {
+                Files.move(copy, segment.file(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                Disk.flushDirectory(directory);
+            } catch (IOException e) {
+                failure = e;
+            }
+            segments.put(segment.baseOffset(), openAgain(segment)); // readers must not see it before it is checked
+            if (failure != null) {
+                throw failure;
+            }
+        } finally {
+            appendLock.unlock();
+        }
+    }
+
+    /** Opens the current file of a closed segment. It is either the old or the new one, and both are complete. */
+    private Segment openAgain(Segment closed) throws IOException {
+        Segment segment = null;
+        try {
+            segment = Segment.open(closed.file(), opener);
+            segment.scan(false, (batch, data, at) -> { });
+            return segment;
+        } catch (IOException e) {
+            failed = true;
+            if (segment != null) {
+                segment.close();
+            }
+            throw e;
+        }
+    }
+
+    private static boolean isCompacting(Path file) {
+        return file.getFileName().toString().endsWith(COMPACTING_SUFFIX);
+    }
+
+    /** Waits if a file is just being replaced. Returns whether it makes sense to try again. */
+    private boolean canReadAgain() {
+        appendLock.lock();
+        try {
+            return !closed && !failed;
         } finally {
             appendLock.unlock();
         }
@@ -378,20 +511,29 @@ public final class PartitionLog implements AutoCloseable {
      */
     public OffsetAndTime findByTime(long time) throws IOException {
         long end = endOffset;
-        for (Segment segment : segments.values()) {
-            try {
-                OffsetAndTime found = segment.findByTime(time, startOffset, end);
-                if (found != null) {
-                    return found;
-                }
-            } catch (ClosedChannelException e) {
-                if (segments.containsKey(segment.baseOffset())) {
-                    throw e;
-                }
-                // This file was just deleted because it is old, so continue with the next one.
+        for (Long base : segments.keySet()) {
+            OffsetAndTime found = findByTime(base, time, end);
+            if (found != null) {
+                return found;
             }
         }
         return null;
+    }
+
+    private OffsetAndTime findByTime(Long base, long time, long end) throws IOException {
+        while (true) {
+            Segment segment = segments.get(base);
+            if (segment == null) {
+                return null; // this file was just deleted because it is old, so continue with the next one
+            }
+            try {
+                return segment.findByTime(time, startOffset, end);
+            } catch (ClosedChannelException e) {
+                if (!canReadAgain() || segments.get(base) == segment) {
+                    throw e;
+                }
+            }
+        }
     }
 
     /**
@@ -404,13 +546,17 @@ public final class PartitionLog implements AutoCloseable {
      */
     public byte[] read(long offset, int maxBytes, boolean atLeastOne, boolean onlyStable)
             throws IOException, OffsetOutOfRangeException {
-        try {
-            return readFrom(offset, maxBytes, atLeastOne, onlyStable);
-        } catch (ClosedChannelException e) {
-            if (offset < startOffset()) { // these messages were deleted while they were read
-                throw new OffsetOutOfRangeException(offset, startOffset(), endOffset);
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return readFrom(offset, maxBytes, atLeastOne, onlyStable);
+            } catch (ClosedChannelException e) {
+                if (offset < startOffset()) { // these messages were deleted while they were read
+                    throw new OffsetOutOfRangeException(offset, startOffset(), endOffset);
+                }
+                if (attempt == MAX_READ_ATTEMPTS || !canReadAgain()) {
+                    throw e;
+                }
             }
-            throw e;
         }
     }
 
@@ -512,7 +658,7 @@ public final class PartitionLog implements AutoCloseable {
         List<Path> files;
         try (Stream<Path> entries = Files.list(directory)) {
             files = entries.filter(file -> Segment.isSegmentFile(file)
-                    || file.getFileName().toString().startsWith(START_FILE)).toList(); // also its temporary file
+                    || isCompacting(file) || file.getFileName().toString().startsWith(START_FILE)).toList(); // also its temporary file
         }
         for (Path file : files) {
             Files.deleteIfExists(file);

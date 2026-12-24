@@ -263,6 +263,12 @@ final class Segment implements AutoCloseable {
         return RecordBatch.readHeader(header, 0);
     }
 
+    byte[] readBatch(long position, RecordBatch batch) throws IOException {
+        ByteBuffer bytes = ByteBuffer.allocate(Math.toIntExact(batch.totalBytes()));
+        readFully(bytes, position);
+        return bytes.array();
+    }
+
     void readFully(ByteBuffer target, long position) throws IOException {
         int start = target.position();
         int end = target.limit();
