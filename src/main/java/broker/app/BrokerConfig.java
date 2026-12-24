@@ -19,10 +19,13 @@ import java.util.Set;
  * @param transactionalIdExpirationMillis how long to remember a transactional ID that is not used
  * @param tlsKeyStore the key for encrypted connections, or null to accept only connections without encryption
  * @param usersFile who may connect, or null for everybody
+ * @param metricsPort {@link #NO_METRICS} if they are off
  */
 public record BrokerConfig(String listenHost, int listenPort, String advertisedHost, int advertisedPort,
         Path dataDir, LogSettings logSettings, Retention retention, int retentionCheckMillis,
-        int transactionalIdExpirationMillis, ConnectionLimits connectionLimits, KeyStoreFile tlsKeyStore, Path usersFile) {
+        int transactionalIdExpirationMillis, ConnectionLimits connectionLimits, KeyStoreFile tlsKeyStore, Path usersFile,
+        String metricsHost, int metricsPort) {
+    static final int NO_METRICS = -1;
 
     public record KeyStoreFile(Path file, String password) {
 
@@ -50,10 +53,12 @@ public record BrokerConfig(String listenHost, int listenPort, String advertisedH
     private static final String TLS_KEY_STORE = "tls.keystore";
     private static final String TLS_PASSWORD = "tls.keystore.password";
     private static final String USERS_FILE = "users.file";
+    private static final String METRICS_HOST = "metrics.host";
+    private static final String METRICS_PORT = "metrics.port";
     private static final Set<String> NAMES = Set.of(LISTEN_HOST, LISTEN_PORT, ADVERTISED_HOST, ADVERTISED_PORT,
             DATA_DIR, MAX_SEGMENT_BYTES, FLUSH, FLUSH_INTERVAL, RETENTION_AGE, RETENTION_BYTES, RETENTION_CHECK,
             MAX_REQUEST_BYTES, MAX_CONNECTIONS, MAX_IDLE, TRANSACTIONAL_ID_EXPIRATION, TLS_KEY_STORE, TLS_PASSWORD,
-            USERS_FILE);
+            USERS_FILE, METRICS_HOST, METRICS_PORT);
     private static final String CONFIG_ARGUMENT = "config";
 
     /** @throws IllegalArgumentException if a setting is unknown or has an invalid value */
@@ -104,7 +109,9 @@ public record BrokerConfig(String listenHost, int listenPort, String advertisedH
                         intSetting(settings, MAX_CONNECTIONS, 10_000, 1, Integer.MAX_VALUE),
                         intSetting(settings, MAX_IDLE, 10 * 60 * 1000, 1, Integer.MAX_VALUE)),
                 keyStoreSetting(settings),
-                settings.containsKey(USERS_FILE) ? Path.of(settings.getProperty(USERS_FILE)) : null);
+                settings.containsKey(USERS_FILE) ? Path.of(settings.getProperty(USERS_FILE)) : null,
+                settings.getProperty(METRICS_HOST, "127.0.0.1"),
+                settings.containsKey(METRICS_PORT) ? intSetting(settings, METRICS_PORT, 0, 0, 65_535) : NO_METRICS);
     }
 
     private static KeyStoreFile keyStoreSetting(Properties settings) {

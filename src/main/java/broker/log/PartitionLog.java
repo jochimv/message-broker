@@ -148,7 +148,7 @@ public final class PartitionLog implements AutoCloseable {
         appendLock.lock();
         try {
             requireUsable();
-            long remainingBytes = segments.values().stream().mapToLong(Segment::size).sum();
+            long remainingBytes = sizeInBytes();
             long newest = segments.lastKey();
             long newStart = startOffset;
             for (Segment segment : segments.values()) {
@@ -218,6 +218,11 @@ public final class PartitionLog implements AutoCloseable {
     /** The offset that the next message will get. */
     public long endOffset() {
         return endOffset;
+    }
+
+    /** The size of all message files. */
+    public long sizeInBytes() {
+        return segments.values().stream().mapToLong(Segment::size).sum();
     }
 
     /**

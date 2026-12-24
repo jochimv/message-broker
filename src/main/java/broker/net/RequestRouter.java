@@ -105,6 +105,11 @@ public final class RequestRouter {
         deleteTopicsHandler.finishInterrupted();
     }
 
+    /** The type of a request that {@link #route} has accepted. */
+    static ApiKey apiOf(byte[] frame) {
+        return ApiKey.forId(new ByteReader(frame).readInt16());
+    }
+
     /**
      * @param login of the connection that the request came from
      * @param memory for the response, to be given back once it is sent

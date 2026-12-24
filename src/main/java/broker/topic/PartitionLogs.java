@@ -155,6 +155,25 @@ public final class PartitionLogs implements AutoCloseable {
         return log != null ? log : openLog(key);
     }
 
+    public interface Visitor {
+        void visit(String topic, int partition, PartitionLog log);
+    }
+
+    /** Visits the logs that are in use already. Others are empty or unavailable. */
+    public void forEachOpen(Visitor visitor) {
+        open.forEach((key, log) -> visitor.visit(key.topic, key.partition, log));
+    }
+
+    /** The number of logs that exist but cannot be used. */
+    public int unavailableCount() {
+        openLock.lock();
+        try {
+            return (int) refused.keySet().stream().filter(this::exists).count();
+        } finally {
+            openLock.unlock();
+        }
+    }
+
     private boolean exists(Key key) {
         Topic topic = topics.find(key.topic);
         return topic != null && key.partition >= 0 && key.partition < topic.partitionCount();

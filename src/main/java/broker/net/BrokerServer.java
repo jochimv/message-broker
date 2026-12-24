@@ -2,6 +2,7 @@ package broker.net;
 
 import broker.handler.Login;
 import broker.handler.ResponseMemory;
+import broker.protocol.ApiKey;
 import broker.protocol.ByteWriter;
 import broker.protocol.ProtocolException;
 import java.io.BufferedInputStream;
@@ -34,6 +35,7 @@ public final class BrokerServer implements AutoCloseable {
     private final Security security;
     private final RequestMemory requestMemory = new RequestMemory(Runtime.getRuntime().maxMemory() / 4);
     private final ResponseMemory responseMemory = new ResponseMemory(Runtime.getRuntime().maxMemory() / 4);
+    private final Traffic traffic = new Traffic();
     private final Set<Socket> connections = ConcurrentHashMap.newKeySet();
 
     private BrokerServer(ServerSocket listener, ConnectionLimits limits, Security security) {
@@ -67,6 +69,14 @@ public final class BrokerServer implements AutoCloseable {
 
     public int port() {
         return listener.getLocalPort();
+    }
+
+    public int connectionCount() {
+        return connections.size();
+    }
+
+    public Traffic traffic() {
+        return traffic;
     }
 
     /** Stops accepting and closes every open connection. */
@@ -122,6 +132,8 @@ public final class BrokerServer implements AutoCloseable {
                 }
                 try (ResponseMemory.Share memory = responseMemory.newShare()) {
                     ByteWriter response;
+                    ApiKey api;
+                    long start;
                     try (RequestMemory.Reservation reserved = requestMemory.reserve(length, MAX_MEMORY_WAIT_MILLIS)) {
                         if (reserved == null) {
                             LOG.log(Level.WARNING, "Closing connection from {0}: no memory for a request of {1} bytes",
@@ -133,13 +145,16 @@ public final class BrokerServer implements AutoCloseable {
                         }
                         byte[] request = frames.readBody(length);
                         accepted.setSoTimeout(limits.idleMillis());
+                        start = System.nanoTime();
                         response = router.route(request, login, memory);
+                        api = RequestRouter.apiOf(request);
                     }
                     if (response != null) {
                         out.writeInt(response.size());
                         response.writeTo(out);
                         out.flush();
                     }
+                    traffic.count(api, System.nanoTime() - start, length, response == null ? 0 : response.size());
                 }
             }
         } catch (ProtocolException e) {

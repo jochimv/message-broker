@@ -69,6 +69,8 @@ the file.
 | `tls.keystore` | no encryption | PKCS #12 file with the private key and certificate of the broker. All clients then have to use TLS |
 | `tls.keystore.password` | | Its password. Put this in the settings file, because other users of the machine can see arguments |
 | `users.file` | everybody | Only users in this file may connect, see below |
+| `metrics.port` | off | Serve numbers about the broker at `http://<metrics.host>:<metrics.port>/metrics`; 0 picks a free port |
+| `metrics.host` | `127.0.0.1` | Address for that. It has no encryption and no login, and shows the names of topics and groups |
 | `request.max.bytes` | `104857600` | Larger requests close the connection |
 | `connections.max` | `10000` | Further clients are turned away |
 | `connections.max.idle.ms` | `600000` | Close a connection when its client sends nothing for this long |
@@ -97,6 +99,12 @@ java -jar target/broker.jar add-user users.txt ann
 
 With `users.file=users.txt`, clients have to log in with `SCRAM-SHA-256`, or with `PLAIN` if the connection is
 encrypted. The file is read when the broker starts. Every user may do everything.
+
+### Metrics
+
+With `metrics.port=9100`, the page `http://127.0.0.1:9100/metrics` shows connections, memory, requests by type, the
+offsets and size of each partition, and how many messages each consumer group has not read yet. The format is the one
+of Prometheus, but it is also readable without tools.
 
 ## Supported requests
 
@@ -173,6 +181,7 @@ python src/test/python/memory.py               # many large messages, and client
 python src/test/python/transactions.py         # copies messages exactly once, and kills the broker meanwhile
 python src/test/python/tls.py                  # encrypted connections
 python src/test/python/login.py                # users and passwords
+python src/test/python/metrics.py              # numbers about the broker
 python src/test/python/crash.py 200            # kills the broker 200 times and checks the data
 ```
 
