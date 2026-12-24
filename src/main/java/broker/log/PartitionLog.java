@@ -55,8 +55,9 @@ public final class PartitionLog implements AutoCloseable {
     private boolean failed; // guarded by appendLock
     private boolean unflushed; // guarded by appendLock
     private boolean closed; // guarded by appendLock
-    /** Messages before this offset are compacted. Only used by {@link #compact}. */
-    private long compactedTo;
+    /** Held during a whole compaction. Taken before appendLock, never while holding it. */
+    private final ReentrantLock compactionLock = new ReentrantLock();
+    private long compactedTo; // messages before this offset are compacted; guarded by compactionLock
 
     private PartitionLog(Path directory, LogSettings settings, FileOpener opener) {
         this.opener = opener;
@@ -203,13 +204,21 @@ public final class PartitionLog implements AutoCloseable {
 
     /**
      * Deletes messages when a later one has the same key. The file that is written to stays as it is. To avoid
-     * copying the same data all the time, this only happens when at least half of the other files are new. Must not
-     * run twice at the same time.
+     * copying the same data all the time, this only happens when at least half of the other files are new.
      *
      * @param maxKeys about how many different keys fit in memory; more need several calls
      * @return the number of files that changed
      */
     public int compact(long nowMillis, int maxKeys) throws IOException {
+        compactionLock.lock();
+        try {
+            return compactLocked(nowMillis, maxKeys);
+        } finally {
+            compactionLock.unlock();
+        }
+    }
+
+    private int compactLocked(long nowMillis, int maxKeys) throws IOException {
         List<Segment> complete = new ArrayList<>(segments.values());
         complete.remove(complete.size() - 1);
         long newBytes = 0;
@@ -648,6 +657,9 @@ public final class PartitionLog implements AutoCloseable {
             closed = true;
             closeSegments();
         }
+        // A compaction stops at the closed files. Afterwards nobody creates files here, so they can be deleted.
+        compactionLock.lock();
+        compactionLock.unlock();
     }
 
     /** Deletes the files of a closed log and its directory. It does not matter if some are already gone. */

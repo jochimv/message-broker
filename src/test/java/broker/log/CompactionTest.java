@@ -198,6 +198,31 @@ class CompactionTest {
     }
 
     @Test
+    void aLogCanBeDeletedWhileItIsCompacted() throws Exception {
+        Random random = new Random();
+        for (int round = 0; round < 30; round++) {
+            Path logDir = dir.resolve("round-" + round);
+            PartitionLog log = PartitionLog.open(logDir, new LogSettings(300, 1000));
+            for (int i = 0; i < 200; i++) {
+                log.append(batch(NONE, message("k" + i % 3, "v" + i)));
+            }
+            Thread compaction = Thread.ofPlatform().start(() -> {
+                try {
+                    log.compact(NOW, MANY);
+                } catch (IOException e) {
+                    // closed meanwhile
+                }
+            });
+            Thread.sleep(0, random.nextInt(1_000_000));
+            Thread.sleep(random.nextInt(20));
+            log.close();
+            PartitionLog.delete(logDir);
+            compaction.join();
+            assertFalse(Files.exists(logDir), "round " + round);
+        }
+    }
+
+    @Test
     void readersNeverMissAMessageWhileFilesAreReplaced() throws Exception {
         AtomicBoolean done = new AtomicBoolean();
         try (PartitionLog log = PartitionLog.open(dir, new LogSettings(500, 1000));
