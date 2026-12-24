@@ -106,6 +106,11 @@ class OffsetStoreTest {
                 TopicPartition partition = new TopicPartition("t", random.nextInt(4));
                 store.commit(group, Map.of(partition, new CommittedOffset(i, null)));
                 model.put(group + partition, (long) i);
+                if (random.nextInt(20) == 0) {
+                    String deleted = "g" + random.nextInt(3);
+                    store.deleteGroup(deleted);
+                    model.keySet().removeIf(key -> key.startsWith(deleted));
+                }
                 assertTrue(Files.size(dir.resolve("offsets.journal")) < 3000, "seed " + seed);
                 if (random.nextInt(100) == 0) {
                     store.close();

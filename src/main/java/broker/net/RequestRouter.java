@@ -1,6 +1,7 @@
 package broker.net;
 
 import broker.group.GroupCoordinator;
+import broker.group.OffsetExpiry;
 import broker.group.OffsetStore;
 import broker.handler.ApiVersionsHandler;
 import broker.handler.AppendSignal;
@@ -83,6 +84,11 @@ public final class RequestRouter {
     private final TransactionHandler transactionHandler;
 
     public RequestRouter(BrokerIdentity identity, Stores stores, Retention retention) {
+        this(identity, stores, retention, Retention.UNLIMITED);
+    }
+
+    /** @param offsetsRetentionMillis how long to keep committed offsets of groups that are not used */
+    public RequestRouter(BrokerIdentity identity, Stores stores, Retention retention, long offsetsRetentionMillis) {
         TopicRegistry topics = stores.topics();
         PartitionLogs logs = stores.logs();
         OffsetStore offsets = stores.offsets();
@@ -90,6 +96,9 @@ public final class RequestRouter {
         this.initProducerIdHandler = new InitProducerIdHandler(stores.producerIds(), stores.transactions());
         this.configsHandler = new ConfigsHandler(topics, retention);
         GroupCoordinator groups = new GroupCoordinator();
+        if (offsetsRetentionMillis != Retention.UNLIMITED) {
+            new OffsetExpiry(groups, offsets, offsetsRetentionMillis).start();
+        }
         this.groupHandler = new GroupHandler(identity, groups);
         this.groupOffsetsHandler = new GroupOffsetsHandler(topics, groups, offsets);
         this.groupAdminHandler = new GroupAdminHandler(topics, groups, offsets);

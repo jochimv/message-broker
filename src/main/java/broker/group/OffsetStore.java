@@ -16,7 +16,8 @@ import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
- * The committed offsets of all consumer groups. Every commit becomes one entry of a journal file. If a broken disk
+ * The committed offsets of all consumer groups. Every commit becomes one entry of a journal file. An entry without
+ * offsets deletes the group. If a broken disk
  * damages the journal, consumers read some messages again.
  */
 public final class OffsetStore implements AutoCloseable {
@@ -24,7 +25,9 @@ public final class OffsetStore implements AutoCloseable {
 
     private final ReentrantLock lock = new ReentrantLock();
     private final Map<String, Map<TopicPartition, CommittedOffset>> groups = new HashMap<>(); // guarded by lock
+    private final Map<String, Long> lastUses = new HashMap<>(); // System.nanoTime() for each group, guarded by lock
     private final Journal journal; // guarded by lock
+    private volatile boolean closed;
 
     private OffsetStore(Journal journal) {
         this.journal = journal;
@@ -100,6 +103,7 @@ public final class OffsetStore implements AutoCloseable {
             }
             if (changed) {
                 groups.values().removeIf(Map::isEmpty);
+                lastUses.keySet().retainAll(groups.keySet());
                 journal.replace(currentEntries());
             }
         } finally {
@@ -112,8 +116,10 @@ public final class OffsetStore implements AutoCloseable {
         lock.lock();
         try {
             journal.requireUsable();
-            if (groups.remove(group) != null) {
-                journal.replace(currentEntries());
+            if (groups.containsKey(group)) {
+                journal.add(encode(group, Map.of()));
+                apply(group, Map.of());
+                journal.compactIfNeeded(this::currentEntries);
             }
         } finally {
             lock.unlock();
@@ -129,6 +135,7 @@ public final class OffsetStore implements AutoCloseable {
             if (offsets != null && offsets.keySet().removeAll(partitions)) {
                 if (offsets.isEmpty()) {
                     groups.remove(group);
+                    lastUses.remove(group);
                 }
                 journal.replace(currentEntries());
             }
@@ -137,8 +144,37 @@ public final class OffsetStore implements AutoCloseable {
         }
     }
 
+    void markUsed(String group, long nowNanos) {
+        lock.lock();
+        try {
+            lastUses.computeIfPresent(group, (id, before) -> nowNanos);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    boolean isUnusedFor(String group, long nanos, long nowNanos) {
+        lock.lock();
+        try {
+            Long lastUse = lastUses.get(group);
+            return lastUse != null && nowNanos - lastUse > nanos;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    boolean isClosed() {
+        return closed;
+    }
+
     private void apply(String group, Map<TopicPartition, CommittedOffset> offsets) {
-        groups.computeIfAbsent(group, g -> new HashMap<>()).putAll(offsets);
+        if (offsets.isEmpty()) {
+            groups.remove(group);
+            lastUses.remove(group);
+        } else {
+            groups.computeIfAbsent(group, g -> new HashMap<>()).putAll(offsets);
+            lastUses.put(group, System.nanoTime());
+        }
     }
 
     private List<byte[]> currentEntries() {
@@ -190,6 +226,7 @@ public final class OffsetStore implements AutoCloseable {
     @Override
     public void close() throws IOException {
         lock.lock();
+        closed = true;
         try {
             journal.close();
         } finally {

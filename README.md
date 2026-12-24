@@ -65,6 +65,7 @@ the file.
 | `retention.ms` | keep forever | Delete messages older than this |
 | `retention.bytes` | keep forever | Delete the oldest messages of a partition that has more than this |
 | `retention.check.interval.ms` | `60000` | How often old messages are deleted |
+| `offsets.retention.ms` | keep forever | Forget the committed offsets of a consumer group that had no members and committed nothing for this long, counted from the start of the broker at the earliest |
 | `transactional.id.expiration.ms` | `604800000` | Forget a `transactional.id` that was not used for this long, counted from the start of the broker at the earliest |
 | `tls.keystore` | no encryption | PKCS #12 file with the private key and certificate of the broker. All clients then have to use TLS |
 | `tls.keystore.password` | | Its password. Put this in the settings file, because other users of the machine can see arguments |

@@ -42,7 +42,8 @@ public final class Broker implements AutoCloseable {
                     config.connectionLimits(), new Security(tls, users));
             int advertisedPort = config.advertisedPort() == 0 ? server.port() : config.advertisedPort();
             BrokerIdentity identity = new BrokerIdentity(BROKER_ID, config.advertisedHost(), advertisedPort);
-            RequestRouter router = new RequestRouter(identity, stores, config.retention());
+            RequestRouter router = new RequestRouter(identity, stores, config.retention(),
+                    config.offsetsRetentionMillis());
             MetricsServer metrics = startMetrics(config, server, stores);
             server.start(router);
             return new Broker(lock, stores, server, metrics);
