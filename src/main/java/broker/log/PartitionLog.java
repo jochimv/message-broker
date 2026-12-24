@@ -368,17 +368,16 @@ public final class PartitionLog implements AutoCloseable {
     }
 
     /**
-     * Finds where to start reading to get every message from this time on. It is the start of the first batch that
-     * has such a message, so some earlier messages can come first. Returns null if there is none.
+     * Finds the first message from this time on, or returns null if there is none. Some types of compression cannot be
+     * read here. Then the result is the start of the batch, so some earlier messages can come first.
      */
     public OffsetAndTime findByTime(long time) throws IOException {
         long end = endOffset;
         for (Segment segment : segments.values()) {
             try {
-                long start = startOffset;
-                RecordBatch batch = segment.findByTime(time, start, end);
-                if (batch != null) {
-                    return new OffsetAndTime(Math.max(start, batch.baseOffset()), batch.firstTimestamp());
+                OffsetAndTime found = segment.findByTime(time, startOffset, end);
+                if (found != null) {
+                    return found;
                 }
             } catch (ClosedChannelException e) {
                 if (segments.containsKey(segment.baseOffset())) {

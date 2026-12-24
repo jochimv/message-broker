@@ -5,7 +5,10 @@ import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.zip.CRC32C;
 
-/** Builds batches the way a producer would. The record bytes are arbitrary, because the broker never reads them. */
+/**
+ * Builds batches the way a producer would. The record bytes are usually nonsense, because the broker hardly ever reads
+ * them.
+ */
 public final class TestBatches {
     private TestBatches() {
     }

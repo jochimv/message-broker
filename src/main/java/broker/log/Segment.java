@@ -1,6 +1,7 @@
 package broker.log;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
 import java.nio.ByteBuffer;
@@ -180,8 +181,11 @@ final class Segment implements AutoCloseable {
         index.add(firstOffset, start, latestTimeBefore);
     }
 
-    /** Finds the first batch between the offsets with a message from this time or later, or returns null. */
-    RecordBatch findByTime(long time, long startOffset, long endOffset) throws IOException {
+    /**
+     * Finds the first message between the offsets from this time or later, or returns null. If the messages of its
+     * batch cannot be read, the start of the batch is the result.
+     */
+    PartitionLog.OffsetAndTime findByTime(long time, long startOffset, long endOffset) throws IOException {
         long available = size;
         if (latestTime < time) {
             return null;
@@ -193,11 +197,49 @@ final class Segment implements AutoCloseable {
                 return null;
             }
             if (batch.maxTimestamp() >= time && batch.nextOffset() > startOffset) {
-                return batch;
+                RecordTimes.Result result = RecordTimes.find(batch, readRecords(position, batch), time, startOffset);
+                if (!result.isExact()) {
+                    return new PartitionLog.OffsetAndTime(Math.max(startOffset, batch.baseOffset()),
+                            batch.firstTimestamp());
+                }
+                if (result.found() != null) {
+                    return result.found();
+                }
             }
             position += batch.totalBytes();
         }
         return null;
+    }
+
+    private InputStream readRecords(long batchPosition, RecordBatch batch) {
+        return new InputStream() {
+            private final long end = batchPosition + batch.totalBytes();
+            private long position = batchPosition + RecordBatch.HEADER_BYTES;
+
+            @Override
+            public int read() throws IOException {
+                byte[] single = new byte[1];
+                return read(single, 0, 1) == -1 ? -1 : single[0] & 0xFF;
+            }
+
+            @Override
+            public int read(byte[] target, int offset, int length) throws IOException {
+                if (position == end) {
+                    return -1;
+                }
+                int count = (int) Math.min(length, end - position);
+                readFully(ByteBuffer.wrap(target, offset, count), position);
+                position += count;
+                return count;
+            }
+
+            @Override
+            public long skip(long count) {
+                long skipped = Math.clamp(count, 0, end - position);
+                position += skipped;
+                return skipped;
+            }
+        };
     }
 
     void flush() throws IOException {

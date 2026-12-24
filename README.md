@@ -137,8 +137,8 @@ encrypted. The file is read when the broker starts. Every user may do everything
 - A producer that retries after a lost connection can store a message twice, unless it numbers its messages
   (`enable.idempotence`) or uses transactions.
 - By default there are no limits for old messages, so the disk fills up eventually.
-- Looking up an offset by time finds the right batch, not the exact message in it, so a reader can get a few older
-  messages first.
+- Looking up an offset by time finds the exact message only if it is not compressed or compressed with gzip. For the
+  other types it finds the right batch, so a reader can get a few older messages first.
 - Encryption and logins are off by default, and nobody has reviewed them. Do not make the broker reachable from the
   internet.
 - Large requests and responses each use at most about a quarter of Java's memory (`-Xmx`). When it runs short, readers

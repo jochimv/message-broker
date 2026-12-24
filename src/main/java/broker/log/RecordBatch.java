@@ -4,7 +4,7 @@ import java.nio.ByteBuffer;
 import java.util.zip.CRC32C;
 
 /**
- * The header of a record batch, format version 2. The records after it are never decoded here.
+ * The header of a record batch, format version 2. Only {@link RecordTimes} looks at the records after it.
  *
  * @param totalBytes the size of the whole batch; a long, because a damaged length can be any number
  */
@@ -32,6 +32,7 @@ record RecordBatch(long baseOffset, long totalBytes, int leaderEpoch, byte magic
 
     private static final int COMPRESSION_MASK = 0x07;
     private static final int LAST_COMPRESSION_TYPE = 4;
+    private static final int ONE_TIME_MASK = 0x08;
     private static final int TRANSACTIONAL_MASK = 0x10;
     private static final int CONTROL_MASK = 0x20;
 
@@ -96,6 +97,19 @@ record RecordBatch(long baseOffset, long totalBytes, int leaderEpoch, byte magic
     /** Whether the batch at the given index is a marker that commits a transaction. */
     boolean isCommitMarker(ByteBuffer data, int at) {
         return isControl() && totalBytes >= MARKER_TYPE_AT + Short.BYTES && data.getShort(at + MARKER_TYPE_AT) == 1;
+    }
+
+    boolean isUncompressed() {
+        return (attributes & COMPRESSION_MASK) == 0;
+    }
+
+    boolean isGzip() {
+        return (attributes & COMPRESSION_MASK) == 1;
+    }
+
+    /** Whether the maximum time counts for all messages, not the time in each one. Producers do not send this. */
+    boolean hasOneTimeForAll() {
+        return (attributes & ONE_TIME_MASK) != 0;
     }
 
     boolean isTransactional() {
