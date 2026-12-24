@@ -120,6 +120,23 @@ public final class OffsetStore implements AutoCloseable {
         }
     }
 
+    /** Forgets the offsets of the group for these partitions, and returns after that is on disk. */
+    public void delete(String group, Set<TopicPartition> partitions) throws IOException {
+        lock.lock();
+        try {
+            journal.requireUsable();
+            Map<TopicPartition, CommittedOffset> offsets = groups.get(group);
+            if (offsets != null && offsets.keySet().removeAll(partitions)) {
+                if (offsets.isEmpty()) {
+                    groups.remove(group);
+                }
+                journal.replace(currentEntries());
+            }
+        } finally {
+            lock.unlock();
+        }
+    }
+
     private void apply(String group, Map<TopicPartition, CommittedOffset> offsets) {
         groups.computeIfAbsent(group, g -> new HashMap<>()).putAll(offsets);
     }

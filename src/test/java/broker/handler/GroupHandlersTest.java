@@ -4,8 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import broker.group.CommittedOffset;
 import broker.group.GroupCoordinator;
 import broker.group.OffsetStore;
+import broker.group.TopicPartition;
 import broker.protocol.DeleteGroupsRequest;
 import broker.protocol.DescribeGroupsRequest;
 import broker.protocol.DescribeGroupsResponse.DescribedGroup;
@@ -21,6 +23,8 @@ import broker.protocol.OffsetCommitRequest;
 import broker.protocol.OffsetCommitRequest.PartitionCommit;
 import broker.protocol.OffsetCommitRequest.TopicCommit;
 import broker.protocol.OffsetCommitResponse;
+import broker.protocol.OffsetDeleteRequest;
+import broker.protocol.OffsetDeleteResponse;
 import broker.protocol.OffsetFetchRequest;
 import broker.protocol.OffsetFetchRequest.TopicQuery;
 import broker.protocol.OffsetFetchResponse.PartitionResult;
@@ -29,8 +33,11 @@ import broker.topic.Topic;
 import broker.topic.TopicRegistry;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -49,11 +56,12 @@ class GroupHandlersTest {
     void open() throws IOException {
         TopicRegistry topics = TopicRegistry.open(dir);
         topics.create(new Topic("t", 2));
+        topics.create(new Topic("other", 1));
         store = OffsetStore.open(dir);
         GroupCoordinator coordinator = new GroupCoordinator();
         groups = new GroupHandler(new BrokerIdentity(0, "h", 9092), coordinator);
         offsets = new GroupOffsetsHandler(topics, coordinator, store);
-        admin = new GroupAdminHandler(coordinator, store);
+        admin = new GroupAdminHandler(topics, coordinator, store);
     }
 
     @AfterEach
@@ -117,6 +125,45 @@ class GroupHandlersTest {
         return admin.delete(new DeleteGroupsRequest(List.of(group))).groups().get(0).error();
     }
 
+    @Test
+    void offsetsOfUnusedTopicsAreDeleted() throws IOException {
+        assertEquals(new OffsetDeleteResponse(ErrorCode.GROUP_ID_NOT_FOUND, List.of()), deleteOffsets("t", 0));
+        commit("g", -1, "", new PartitionCommit(0, 5, null), new PartitionCommit(1, 6, null));
+
+        byte[] readsOther = HexFormat.of().parseHex("0000" + "00000001" + "0005" + "6f74686572" + "00000000");
+        String member = join("g", readsOther).memberId();
+        assertEquals(results("t", ErrorCode.NONE, ErrorCode.UNKNOWN_TOPIC_OR_PARTITION,
+                ErrorCode.UNKNOWN_TOPIC_OR_PARTITION), deleteOffsets("t", 0, 2, -1));
+        assertEquals(results("other", ErrorCode.GROUP_SUBSCRIBED_TO_TOPIC), deleteOffsets("other", 0));
+        assertEquals(results("missing", ErrorCode.UNKNOWN_TOPIC_OR_PARTITION), deleteOffsets("missing", 0));
+        leave(member);
+        member = join("g", new byte[] {1}).memberId(); // nobody knows what this one reads
+        assertEquals(new OffsetDeleteResponse(ErrorCode.NON_EMPTY_GROUP, List.of()), deleteOffsets("t", 1));
+        leave(member);
+
+        assertEquals(results("other", ErrorCode.NONE), deleteOffsets("other", 0)); // had no offset anyway
+        store.close();
+        store = OffsetStore.open(dir);
+        assertEquals(Map.of(new TopicPartition("t", 1), new CommittedOffset(6, null)), store.findAll("g"));
+        store.delete("g", Set.of(new TopicPartition("t", 1)));
+        assertEquals(Set.of(), store.groupIds());
+    }
+
+    private OffsetDeleteResponse deleteOffsets(String topic, Integer... partitions) {
+        OffsetDeleteResponse response = admin.deleteOffsets(new OffsetDeleteRequest("g",
+                List.of(new OffsetDeleteRequest.TopicPartitions(topic, List.of(partitions)))));
+        return new OffsetDeleteResponse(response.error(), response.topics().stream()
+                .map(result -> new OffsetDeleteResponse.TopicResult(result.name(), result.partitions().stream()
+                        .map(partition -> new OffsetDeleteResponse.PartitionResult(0, partition.error())).toList()))
+                .toList());
+    }
+
+    /** The partition numbers do not matter here, only the order. */
+    private static OffsetDeleteResponse results(String topic, ErrorCode... errors) {
+        return new OffsetDeleteResponse(ErrorCode.NONE, List.of(new OffsetDeleteResponse.TopicResult(topic,
+                Arrays.stream(errors).map(error -> new OffsetDeleteResponse.PartitionResult(0, error)).toList())));
+    }
+
     private ErrorCode leave(String member) {
         return groups.leave(new LeaveGroupRequest("g", List.of(new Leaving(member, null)))).members().get(0).error();
     }
@@ -177,8 +224,16 @@ class GroupHandlersTest {
     }
 
     private JoinGroupResponse join(String group, int sessionMillis, String clientId) {
+        return join(group, sessionMillis, clientId, new byte[0]);
+    }
+
+    private JoinGroupResponse join(String group, byte[] metadata) {
+        return join(group, 6000, null, metadata);
+    }
+
+    private JoinGroupResponse join(String group, int sessionMillis, String clientId, byte[] metadata) {
         return groups.join(new JoinGroupRequest(group, sessionMillis, 1000, "", null, "consumer",
-                List.of(new JoinGroupRequest.Protocol("range", new byte[0]))), clientId, false);
+                List.of(new JoinGroupRequest.Protocol("range", metadata))), clientId, false);
     }
 
     private List<ErrorCode> commit(String group, int generation, String member, PartitionCommit... partitions) {

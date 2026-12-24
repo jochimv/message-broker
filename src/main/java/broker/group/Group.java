@@ -5,9 +5,11 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Condition;
@@ -75,6 +77,10 @@ public final class Group {
         static SyncResult failed(ErrorCode error) {
             return new SyncResult(error, new byte[0]);
         }
+    }
+
+    public interface TopicsAction {
+        void run(Set<String> topics) throws IOException;
     }
 
     public interface CommitAction {
@@ -362,6 +368,32 @@ public final class Group {
                 return ErrorCode.NON_EMPTY_GROUP;
             }
             action.run();
+            return ErrorCode.NONE;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /**
+     * Runs the action with the topics that the members read. Nobody can join, leave or commit meanwhile.
+     *
+     * @return an error if there are members that do not say what they read
+     */
+    public ErrorCode withTopics(TopicsAction action) throws IOException {
+        lock.lock();
+        try {
+            removeExpired(System.nanoTime());
+            Set<String> topics = new HashSet<>();
+            for (Member member : members.values()) {
+                for (Protocol protocol : member.protocols) {
+                    Set<String> wanted = ConsumerSubscription.readTopics(protocol.metadata());
+                    if (wanted == null) {
+                        return ErrorCode.NON_EMPTY_GROUP;
+                    }
+                    topics.addAll(wanted);
+                }
+            }
+            action.run(topics);
             return ErrorCode.NONE;
         } finally {
             lock.unlock();

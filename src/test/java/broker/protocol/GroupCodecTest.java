@@ -52,6 +52,15 @@ class GroupCodecTest {
     }
 
     @Test
+    void deleteOffsets() {
+        assertEquals(new OffsetDeleteRequest("g", List.of(new OffsetDeleteRequest.TopicPartitions("t", List.of(1, 2)))),
+                read(GROUP + "00000001 0001 74 00000002 00000001 00000002", OffsetDeleteRequest::read));
+        assertBytes("0000 " + THROTTLE + "00000001 0001 74 00000001 00000001 0056", new OffsetDeleteResponse(
+                ErrorCode.NONE, List.of(new OffsetDeleteResponse.TopicResult("t",
+                        List.of(new OffsetDeleteResponse.PartitionResult(1, ErrorCode.GROUP_SUBSCRIBED_TO_TOPIC)))))::write);
+    }
+
+    @Test
     void describeGroups() {
         DescribeGroupsResponse response = new DescribeGroupsResponse(List.of(new DescribeGroupsResponse.DescribedGroup(
                 "g", "S", "c", "r", List.of(new DescribeGroupsResponse.Member("m", "f", "i", new byte[] {1}, new byte[] {2, 3})))));

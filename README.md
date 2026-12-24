@@ -130,6 +130,7 @@ encrypted. The file is read when the broker starts. Every user may do everything
 | CreatePartitions | 0 to 1 |
 | DeleteGroups | 0 to 1 |
 | IncrementalAlterConfigs | 0 |
+| OffsetDelete | 0 |
 
 ## Limitations
 

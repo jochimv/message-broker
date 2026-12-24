@@ -30,7 +30,8 @@ public enum ApiKey {
     SASL_AUTHENTICATE(36, 0, 1),
     CREATE_PARTITIONS(37, 0, 1),
     DELETE_GROUPS(42, 0, 1),
-    INCREMENTAL_ALTER_CONFIGS(44, 0, 0);
+    INCREMENTAL_ALTER_CONFIGS(44, 0, 0),
+    OFFSET_DELETE(47, 0, 0);
 
     private static final int NEVER_FLEXIBLE = Short.MAX_VALUE;
 

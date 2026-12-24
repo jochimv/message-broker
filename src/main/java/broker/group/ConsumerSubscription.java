@@ -21,7 +21,7 @@ final class ConsumerSubscription {
     }
 
     /** Returns null if the metadata has a different format. */
-    private static Set<String> readTopics(byte[] metadata) {
+    static Set<String> readTopics(byte[] metadata) {
         ByteBuffer in = ByteBuffer.wrap(metadata);
         try {
             in.getShort(); // version

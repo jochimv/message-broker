@@ -42,6 +42,7 @@ EXPECTED = {
     "CreatePartitions (37) Versions 0..1",
     "DeleteGroups (42) Versions 0..1",
     "IncrementalAlterConfigsRequest (44) Versions 0..0",
+    "OffsetDeleteRequest (47) Versions 0..0",
 }
 
 

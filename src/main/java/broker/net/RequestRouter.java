@@ -48,6 +48,7 @@ import broker.protocol.LeaveGroupRequest;
 import broker.protocol.ListOffsetsRequest;
 import broker.protocol.MetadataRequest;
 import broker.protocol.OffsetCommitRequest;
+import broker.protocol.OffsetDeleteRequest;
 import broker.protocol.OffsetFetchRequest;
 import broker.protocol.ProduceRequest;
 import broker.protocol.ProduceResponse;
@@ -91,7 +92,7 @@ public final class RequestRouter {
         GroupCoordinator groups = new GroupCoordinator();
         this.groupHandler = new GroupHandler(identity, groups);
         this.groupOffsetsHandler = new GroupOffsetsHandler(topics, groups, offsets);
-        this.groupAdminHandler = new GroupAdminHandler(groups, offsets);
+        this.groupAdminHandler = new GroupAdminHandler(topics, groups, offsets);
         this.transactionHandler = new TransactionHandler(topics, groups, stores.transactions());
         this.produceHandler = new ProduceHandler(logs, signal, stores.transactions());
         this.fetchHandler = new FetchHandler(logs, signal);
@@ -278,6 +279,11 @@ public final class RequestRouter {
                 DeleteGroupsRequest request = DeleteGroupsRequest.read(in);
                 in.expectEnd();
                 groupAdminHandler.delete(request).write(out);
+            }
+            case OFFSET_DELETE -> {
+                OffsetDeleteRequest request = OffsetDeleteRequest.read(in);
+                in.expectEnd();
+                groupAdminHandler.deleteOffsets(request).write(out);
             }
             case API_VERSIONS -> {
                 ApiVersionsRequest request = ApiVersionsRequest.read(in, version);
