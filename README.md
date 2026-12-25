@@ -149,6 +149,8 @@ of Prometheus, but it is also readable without tools.
 | DeleteGroups | 0 to 1 |
 | IncrementalAlterConfigs | 0 |
 | OffsetDelete | 0 |
+| DescribeTransactions | 0 |
+| ListTransactions | 0 to 1 |
 
 ## Limitations
 

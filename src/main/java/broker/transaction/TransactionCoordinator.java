@@ -13,6 +13,7 @@ import java.lang.System.Logger.Level;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -53,6 +54,8 @@ public final class TransactionCoordinator implements AutoCloseable {
         private volatile TransactionState state;
         /** When to abort it if it is ongoing, try again to finish it, or forget the program. Guarded by lock. */
         private long deadline;
+        /** When the current or latest transaction began. Only for administrators. */
+        private volatile long startMillis = System.currentTimeMillis();
 
         Entry(String transactionalId) {
             this.transactionalId = transactionalId;
@@ -162,6 +165,7 @@ public final class TransactionCoordinator implements AutoCloseable {
             }
             if (state.phase() != Phase.ONGOING) {
                 entry.deadline = System.nanoTime() + timeoutNanos(state);
+                entry.startMillis = System.currentTimeMillis();
             } else if (state.partitions().containsAll(partitions)) {
                 return ErrorCode.NONE;
             }
@@ -197,6 +201,17 @@ public final class TransactionCoordinator implements AutoCloseable {
             finish(entry);
             return ErrorCode.NONE;
         });
+    }
+
+    /** Returns what is known about this transactional ID, or null. Does not wait for a step that is going on. */
+    public TransactionInfo find(String transactionalId) {
+        Entry entry = byTransactionalId.get(transactionalId);
+        TransactionState state = entry == null ? null : entry.state;
+        return state == null ? null : TransactionInfo.of(transactionalId, state, entry.startMillis);
+    }
+
+    public List<TransactionInfo> list() {
+        return byTransactionalId.keySet().stream().map(this::find).filter(Objects::nonNull).toList();
     }
 
     /** Permission to store messages of a transaction. It cannot end until this is closed. */

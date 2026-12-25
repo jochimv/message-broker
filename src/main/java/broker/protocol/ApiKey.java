@@ -31,7 +31,9 @@ public enum ApiKey {
     CREATE_PARTITIONS(37, 0, 1),
     DELETE_GROUPS(42, 0, 1),
     INCREMENTAL_ALTER_CONFIGS(44, 0, 0),
-    OFFSET_DELETE(47, 0, 0);
+    OFFSET_DELETE(47, 0, 0),
+    DESCRIBE_TRANSACTIONS(65, 0, 0, 0),
+    LIST_TRANSACTIONS(66, 0, 1, 0);
 
     private static final int NEVER_FLEXIBLE = Short.MAX_VALUE;
 

@@ -22,6 +22,7 @@ import broker.handler.MetadataHandler;
 import broker.handler.ProduceHandler;
 import broker.handler.ResponseMemory;
 import broker.handler.Stores;
+import broker.handler.TransactionAdminHandler;
 import broker.handler.TransactionHandler;
 import broker.log.Retention;
 import broker.protocol.AddOffsetsToTxnRequest;
@@ -39,6 +40,7 @@ import broker.protocol.DeleteRecordsRequest;
 import broker.protocol.DeleteTopicsRequest;
 import broker.protocol.DescribeConfigsRequest;
 import broker.protocol.DescribeGroupsRequest;
+import broker.protocol.DescribeTransactionsRequest;
 import broker.protocol.EndTxnRequest;
 import broker.protocol.FetchRequest;
 import broker.protocol.FindCoordinatorRequest;
@@ -47,6 +49,7 @@ import broker.protocol.InitProducerIdRequest;
 import broker.protocol.JoinGroupRequest;
 import broker.protocol.LeaveGroupRequest;
 import broker.protocol.ListOffsetsRequest;
+import broker.protocol.ListTransactionsRequest;
 import broker.protocol.MetadataRequest;
 import broker.protocol.OffsetCommitRequest;
 import broker.protocol.OffsetDeleteRequest;
@@ -82,6 +85,7 @@ public final class RequestRouter {
     private final InitProducerIdHandler initProducerIdHandler;
     private final ConfigsHandler configsHandler;
     private final TransactionHandler transactionHandler;
+    private final TransactionAdminHandler transactionAdminHandler;
 
     public RequestRouter(BrokerIdentity identity, Stores stores, Retention retention) {
         this(identity, stores, retention, Retention.UNLIMITED);
@@ -103,6 +107,7 @@ public final class RequestRouter {
         this.groupOffsetsHandler = new GroupOffsetsHandler(topics, groups, offsets);
         this.groupAdminHandler = new GroupAdminHandler(topics, groups, offsets);
         this.transactionHandler = new TransactionHandler(topics, groups, stores.transactions());
+        this.transactionAdminHandler = new TransactionAdminHandler(stores.transactions());
         this.produceHandler = new ProduceHandler(logs, signal, stores.transactions());
         this.fetchHandler = new FetchHandler(logs, signal);
         this.listOffsetsHandler = new ListOffsetsHandler(logs);
@@ -298,6 +303,18 @@ public final class RequestRouter {
                 OffsetDeleteRequest request = OffsetDeleteRequest.read(in);
                 in.expectEnd();
                 groupAdminHandler.deleteOffsets(request).write(out);
+            }
+            case DESCRIBE_TRANSACTIONS -> {
+                DescribeTransactionsRequest request = DescribeTransactionsRequest.read(in);
+                in.expectEnd();
+                out.writeEmptyTaggedFields(); // of the response header
+                transactionAdminHandler.describe(request).write(out);
+            }
+            case LIST_TRANSACTIONS -> {
+                ListTransactionsRequest request = ListTransactionsRequest.read(in, version);
+                in.expectEnd();
+                out.writeEmptyTaggedFields(); // of the response header
+                transactionAdminHandler.list(request).write(out);
             }
             case API_VERSIONS -> {
                 ApiVersionsRequest request = ApiVersionsRequest.read(in, version);

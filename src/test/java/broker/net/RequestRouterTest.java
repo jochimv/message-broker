@@ -32,20 +32,20 @@ class RequestRouterTest {
     private static final String V3_REQUEST = "0012 0003 00000007 0002 6d65 00 04 6c6962 04 312e30 00";
 
     // the supported list: entry count, then key, minimum and maximum version of each entry
-    private static final String APIS = "0000001d 0000 0003 0008 0001 0004 000b 0002 0001 0005 0003 0001 0008 "
+    private static final String APIS = "0000001f 0000 0003 0008 0001 0004 000b 0002 0001 0005 0003 0001 0008 "
             + "0008 0002 0007 0009 0001 0005 000a 0000 0002 000b 0000 0005 "
             + "000c 0000 0003 000d 0000 0003 000e 0000 0003 000f 0000 0004 0010 0000 0002 0011 0001 0001 "
             + "0012 0000 0003 0013 0002 0004 0014 0001 0003 0015 0000 0001 0016 0000 0001 0018 0000 0002 0019 0000 0002 "
             + "001a 0000 0002 001c 0000 0003 0020 0001 0003 0024 0000 0001 0025 0000 0001 "
-            + "002a 0000 0001 002c 0000 0000 002f 0000 0000";
+            + "002a 0000 0001 002c 0000 0000 002f 0000 0000 0041 0000 0000 0042 0000 0001";
     // the same in the compact encoding: entry count + 1, and empty tags after every entry
-    private static final String COMPACT_APIS = "1e 0000 0003 0008 00 0001 0004 000b 00 0002 0001 0005 00 0003 0001 0008 00 "
+    private static final String COMPACT_APIS = "20 0000 0003 0008 00 0001 0004 000b 00 0002 0001 0005 00 0003 0001 0008 00 "
             + "0008 0002 0007 00 0009 0001 0005 00 000a 0000 0002 00 000b 0000 0005 00 "
             + "000c 0000 0003 00 000d 0000 0003 00 000e 0000 0003 00 000f 0000 0004 00 0010 0000 0002 00 0011 0001 0001 00 "
             + "0012 0000 0003 00 0013 0002 0004 00 0014 0001 0003 00 0015 0000 0001 00 "
             + "0016 0000 0001 00 0018 0000 0002 00 0019 0000 0002 00 "
             + "001a 0000 0002 00 001c 0000 0003 00 0020 0001 0003 00 0024 0000 0001 00 0025 0000 0001 00 "
-            + "002a 0000 0001 00 002c 0000 0000 00 002f 0000 0000 00";
+            + "002a 0000 0001 00 002c 0000 0000 00 002f 0000 0000 00 0041 0000 0000 00 0042 0000 0001 00";
 
     @TempDir
     Path dir;
@@ -89,6 +89,14 @@ class RequestRouterTest {
     void version3IsFlexibleButKeepsTheOldResponseHeader() {
         // correlation ID with no tags, error 0, supported list, throttle time, tags
         assertResponse("00000007 0000 " + COMPACT_APIS + " 00000000 00", V3_REQUEST);
+    }
+
+    @Test
+    void theOtherFlexibleResponsesHaveTheNewHeader() {
+        // correlation ID, tags, throttle time, then the result, and tags
+        assertResponse("00000007 00 00000000 01 00", "0041 0000 00000007 0002 6d65 00 01 00");
+        assertResponse("00000007 00 00000000 0000 01 01 00",
+                "0042 0001 00000007 0002 6d65 00 01 01 ffffffffffffffff 00");
     }
 
     @Test
