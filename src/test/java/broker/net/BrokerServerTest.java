@@ -27,7 +27,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 /** Talks to a running server over real sockets. */
 @Timeout(30)
 class BrokerServerTest {
-    private static final int MAX_CONNECTIONS = 200;
+    /** Fewer than the 200 that Windows lets wait. It refuses further ones itself if the server is slow to accept. */
+    private static final int MAX_CONNECTIONS = 100;
     private static final int IDLE_MILLIS = 1500;
     private static final ConnectionLimits LIMITS = new ConnectionLimits(1000, MAX_CONNECTIONS, IDLE_MILLIS);
     /** The supported list: entry count, then key, minimum and maximum version of each entry. */

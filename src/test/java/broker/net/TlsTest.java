@@ -46,7 +46,7 @@ class TlsTest {
     }
 
     private void startServer(int idleMillis) throws Exception {
-        server = BrokerServer.bind("127.0.0.1", 0, new ConnectionLimits(idleMillis, 10, 300),
+        server = BrokerServer.bind("127.0.0.1", 0, new ConnectionLimits(1000, 10, idleMillis),
                 new Security(Tls.load(keyStore, TestKeys.PASSWORD), null));
         server.start(new RequestRouter(new BrokerIdentity(0, "localhost", server.port()), stores, Retention.FOREVER));
     }
@@ -84,7 +84,7 @@ class TlsTest {
     @Test
     void clientsThatNeverSayAnythingAreClosed() throws Exception {
         server.close();
-        startServer(1000);
+        startServer(300);
         try (Socket silent = new Socket("127.0.0.1", server.port())) {
             assertEndsWithoutAnswer(silent);
         }

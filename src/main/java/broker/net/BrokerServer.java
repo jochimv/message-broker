@@ -22,7 +22,10 @@ import javax.net.ssl.SSLException;
 public final class BrokerServer implements AutoCloseable {
     private static final Logger LOG = System.getLogger(BrokerServer.class.getName());
     private static final long ACCEPT_RETRY_MILLIS = 100;
-    /** Connections that may wait to be accepted. Java's default of 50 is too small when many clients start at once. */
+    /**
+     * Connections that may wait to be accepted. Java's default of 50 is too small when many clients start at once.
+     * Windows never allows more than 200.
+     */
     private static final int WAITING_CONNECTIONS = 1000;
     private static final int MAX_BYTES_BEFORE_LOGIN = 64 * 1024;
     /** Longer than {@link #MAX_PAUSE_MILLIS}, so that a client that stopped sending does not make others fail. */
