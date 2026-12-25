@@ -9,13 +9,16 @@ import broker.protocol.ProduceRequest;
 import broker.protocol.ProduceRequest.PartitionData;
 import broker.protocol.ProduceRequest.TopicData;
 import broker.protocol.ProduceResponse.PartitionResult;
+import broker.protocol.ProduceResponse.TopicResult;
 import broker.topic.PartitionLogs;
 import broker.topic.Topic;
 import broker.topic.TopicRegistry;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -72,6 +75,53 @@ class ProduceHandlerTest {
         assertEquals(ErrorCode.UNKNOWN_TOPIC_OR_PARTITION, results.get(0).error());
         assertEquals(ErrorCode.NONE, results.get(1).error());
         assertEquals(2, logs.find("t", 1).endOffset());
+    }
+
+    @Test
+    void manyPartitionsInOneRequestGetTheirOwnMessages() throws IOException {
+        TopicRegistry topics = TopicRegistry.open(dir.resolve("many"));
+        topics.create(new Topic("a", 60));
+        topics.create(new Topic("b", 60));
+        try (PartitionLogs many = PartitionLogs.open(dir.resolve("many"), topics, LogSettings.flushAlways(1_000_000))) {
+            ProduceHandler all = new ProduceHandler(many, new AppendSignal(), null);
+            List<TopicData> data = List.of(new TopicData("b", increasingBatches()),
+                    new TopicData("missing", increasingBatches()), new TopicData("a", increasingBatches()));
+            for (int round = 0; round < 3; round++) {
+                List<TopicResult> results = all.handle(new ProduceRequest((short) 1, data)).topics();
+                assertEquals(List.of("b", "missing", "a"), results.stream().map(TopicResult::name).toList());
+                for (TopicResult topic : results) {
+                    assertEquals(60, topic.partitions().size());
+                    for (int i = 0; i < 60; i++) {
+                        PartitionResult expected = topic.name().equals("missing")
+                                ? new PartitionResult(i, ErrorCode.UNKNOWN_TOPIC_OR_PARTITION, -1, -1,
+                                        "There is no such partition")
+                                : new PartitionResult(i, ErrorCode.NONE, round * (i + 1L), 0, null);
+                        assertEquals(expected, topic.partitions().get(i));
+                    }
+                }
+            }
+            assertEquals(3 * 60, many.find("a", 59).endOffset());
+        }
+    }
+
+    @Test
+    void messagesForTheSamePartitionKeepTheirOrder() throws IOException {
+        List<PartitionData> data = new ArrayList<>();
+        for (int i = 0; i < 40; i++) {
+            data.add(new PartitionData(i % 2, batch(i + 1)));
+        }
+        List<PartitionResult> results = handler.handle(new ProduceRequest((short) 1, List.of(new TopicData("t", data))))
+                .topics().get(0).partitions();
+        long[] next = new long[2];
+        for (int i = 0; i < 40; i++) {
+            assertEquals(next[i % 2], results.get(i).baseOffset());
+            next[i % 2] += i + 1;
+        }
+    }
+
+    /** Partition 0 gets one message, partition 1 gets two, and so on. */
+    private static List<PartitionData> increasingBatches() {
+        return IntStream.range(0, 60).mapToObj(i -> new PartitionData(i, batch(i + 1))).toList();
     }
 
     private PartitionResult produce(int acks, String topic, int partition, byte[] records) {
