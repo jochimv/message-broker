@@ -48,8 +48,15 @@ public final class PartitionLog implements AutoCloseable {
     private final ReentrantLock appendLock = new ReentrantLock();
     private final ProducerSequences producers = new ProducerSequences(MAX_PRODUCERS); // guarded by appendLock
     private final Transactions transactions = new Transactions(); // changed under appendLock
-    /** Set after the segment size, so every offset before it can be read. */
+    /** The offset after the last written message. */
+    private long nextOffset; // guarded by appendLock
+    /**
+     * Every offset before it can be read. If every append has to be flushed, it only moves after that, so nobody sees
+     * messages that a power loss could still remove.
+     */
     private volatile long endOffset;
+    /** Held while flushing for an append. Taken before appendLock, never while holding it. */
+    private final ReentrantLock flushLock = new ReentrantLock();
     /** Older messages are deleted, even if their file still exists. Changed under appendLock. */
     private volatile long startOffset;
     private boolean failed; // guarded by appendLock
@@ -129,6 +136,7 @@ public final class PartitionLog implements AutoCloseable {
         if (expectedOffset < startOffset) {
             throw new IOException("Messages are missing: " + directory + " ends before offset " + startOffset);
         }
+        nextOffset = expectedOffset;
         endOffset = expectedOffset;
         transactions.forgetBefore(startOffset);
     }
@@ -162,14 +170,14 @@ public final class PartitionLog implements AutoCloseable {
         try {
             requireUsable();
             long remainingBytes = sizeInBytes();
-            long newest = segments.lastKey();
             long newStart = startOffset;
             for (Segment segment : segments.values()) {
                 remainingBytes -= segment.size();
                 // A negative time means that the producer did not set one.
                 boolean tooOld = segment.latestTime() >= 0
                         && segment.latestTime() < nowMillis - retention.maxAgeMillis();
-                if (segment.baseOffset() == newest || !tooOld && remainingBytes < retention.maxBytes()) {
+                Long next = segments.higherKey(segment.baseOffset());
+                if (next == null || next > endOffset || !tooOld && remainingBytes < retention.maxBytes()) {
                     newStart = segment.baseOffset();
                     break;
                 }
@@ -400,15 +408,18 @@ public final class PartitionLog implements AutoCloseable {
     /** Ends the transaction of this producer. Does nothing if it has none here, so this can be repeated. */
     public void endTransaction(long producerId, short producerEpoch, boolean commit, long nowMillis)
             throws IOException {
+        long writtenTo;
         appendLock.lock();
         try {
             requireUsable();
             if (transactions.isOngoing(producerId)) {
                 write(RecordBatch.marker(producerId, producerEpoch, commit, nowMillis));
             }
+            writtenTo = nextOffset;
         } finally {
             appendLock.unlock();
         }
+        flushTo(writtenTo);
     }
 
     /**
@@ -434,42 +445,106 @@ public final class PartitionLog implements AutoCloseable {
             at += (int) batch.totalBytes();
         }
 
+        long offset;
+        long writtenTo;
         appendLock.lock();
         try {
             requireUsable();
             long duplicateOffset = producers.findDuplicate(first);
-            if (duplicateOffset >= 0) {
-                return duplicateOffset;
-            }
-            return write(data);
+            offset = duplicateOffset >= 0 ? duplicateOffset : write(data);
+            writtenTo = nextOffset; // also for a repeated batch, because the first one may not be flushed yet
         } finally {
             appendLock.unlock();
         }
+        flushTo(writtenTo);
+        return offset;
     }
 
-    /** Stores valid batches and returns the offset of the first message. The caller holds the lock. */
+    /**
+     * Returns when everything before the offset is on disk and visible. While one thread flushes, others write their
+     * messages and wait here. The next flush is then enough for all of them.
+     */
+    private void flushTo(long offset) throws IOException {
+        if (endOffset >= offset) {
+            return;
+        }
+        flushLock.lock();
+        try {
+            if (endOffset >= offset) {
+                return; // somebody else did it
+            }
+            Segment segment;
+            long flushedTo;
+            appendLock.lock();
+            try {
+                requireUsable();
+                segment = segments.lastEntry().getValue(); // the ones before were flushed when they were full
+                flushedTo = nextOffset;
+            } finally {
+                appendLock.unlock();
+            }
+            flushOutsideLock(segment);
+            appendLock.lock();
+            try {
+                if (nextOffset == flushedTo) {
+                    unflushed = false; // not earlier: until then, a new segment must not be started without a flush
+                }
+                endOffset = flushedTo;
+            } finally {
+                appendLock.unlock();
+            }
+        } finally {
+            flushLock.unlock();
+        }
+    }
+
+    private void flushOutsideLock(Segment segment) throws IOException {
+        try {
+            segment.flush();
+        } catch (IOException e) {
+            appendLock.lock();
+            try {
+                boolean wasFull = segments.lastEntry().getValue() != segment;
+                if (e instanceof ClosedChannelException && wasFull && !closed && !failed) {
+                    return; // it was flushed when it was full, and then deleted or compacted
+                }
+                failed = true;
+                throw e;
+            } finally {
+                appendLock.unlock();
+            }
+        }
+    }
+
+    /**
+     * Writes valid batches and returns the offset of the first message. The caller holds the lock, and calls
+     * {@link #flushTo} without it afterwards.
+     */
     private long write(ByteBuffer data) throws IOException {
-        long baseOffset = endOffset;
-        long nextOffset = baseOffset;
+        long baseOffset = nextOffset;
+        long newOffset = baseOffset;
         long latestTime = Long.MIN_VALUE;
         int size = data.limit();
         for (int at = 0; at < size; ) {
-            RecordBatch.assign(data, at, nextOffset, LEADER_EPOCH);
+            RecordBatch.assign(data, at, newOffset, LEADER_EPOCH);
             RecordBatch batch = RecordBatch.readHeader(data, at);
-            nextOffset = batch.nextOffset();
+            newOffset = batch.nextOffset();
             latestTime = Math.max(latestTime, batch.maxTimestamp());
             at += (int) batch.totalBytes();
         }
         try {
-            segmentFor(size).append(data, baseOffset, latestTime, settings.flushesEveryAppend());
-            unflushed = !settings.flushesEveryAppend();
+            segmentFor(size).append(data, baseOffset, latestTime);
+            unflushed = true;
         } catch (IOException e) {
             // It is unknown what reached the disk, and flushing again could wrongly report success.
             failed = true;
             throw e;
         }
         remember(RecordBatch.readHeader(data, 0), data, 0); // numbered batches and markers always come alone
-        endOffset = nextOffset;
+        nextOffset = newOffset;
+        if (!settings.flushesEveryAppend()) {
+            endOffset = newOffset;
+        }
         return baseOffset;
     }
 
@@ -509,7 +584,7 @@ public final class PartitionLog implements AutoCloseable {
             return current;
         }
         flushIfNeeded(); // recovery only expects damage in the last segment
-        Segment next = Segment.create(directory, endOffset, opener);
+        Segment next = Segment.create(directory, nextOffset, opener);
         segments.put(next.baseOffset(), next);
         return next;
     }

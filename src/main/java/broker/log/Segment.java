@@ -154,7 +154,7 @@ final class Segment implements AutoCloseable {
      * @param firstOffset the offset of the first message in them
      * @param newestTime the latest time in them
      */
-    void append(ByteBuffer data, long firstOffset, long newestTime, boolean flush) throws IOException {
+    void append(ByteBuffer data, long firstOffset, long newestTime) throws IOException {
         long start = size;
         long position = start;
         try {
@@ -163,9 +163,6 @@ final class Segment implements AutoCloseable {
                 data.limit(Math.min(end, data.position() + IO_CHUNK_BYTES));
                 position += channel.write(data, position);
                 data.limit(end);
-            }
-            if (flush) {
-                channel.force(false);
             }
         } catch (IOException e) {
             try {

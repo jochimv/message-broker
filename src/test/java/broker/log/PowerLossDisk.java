@@ -3,6 +3,7 @@ package broker.log;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.MappedByteBuffer;
+import java.nio.channels.AsynchronousCloseException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.ReadableByteChannel;
@@ -14,6 +15,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Random;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Remembers what every file contained when it was last flushed. A simulated power loss brings that content back.
@@ -21,6 +23,10 @@ import java.util.Random;
  */
 final class PowerLossDisk implements FileOpener {
     private final Map<Path, byte[]> flushed = new HashMap<>();
+    private final AtomicReference<Runnable> duringNextFlush = new AtomicReference<>();
+    private final Map<Path, Long> latestFlush = new HashMap<>();
+    private final int flushMillis;
+    private long flushes;
 
     @Override
     public synchronized FileChannel open(Path file, OpenOption... options) throws IOException {
@@ -29,12 +35,59 @@ final class PowerLossDisk implements FileOpener {
         return new TrackingChannel(file, channel);
     }
 
-    private synchronized void onFlush(Path file) throws IOException {
-        flushed.put(file, Files.readAllBytes(file));
+    PowerLossDisk() {
+        this(0);
+    }
+
+    /** @param flushMillis makes flushing slow, so that others do something meanwhile */
+    PowerLossDisk(int flushMillis) {
+        this.flushMillis = flushMillis;
+    }
+
+    /** Runs this in the middle of the next flush. */
+    void duringNextFlush(Runnable action) {
+        duringNextFlush.set(action);
+    }
+
+    private void flush(Path file, FileChannel channel) throws IOException {
+        byte[] content;
+        long number;
+        synchronized (this) {
+            content = Files.readAllBytes(file); // what is written after this is not safe
+            number = ++flushes;
+        }
+        try {
+            Thread.sleep(flushMillis);
+        } catch (InterruptedException e) {
+            throw new IOException(e);
+        }
+        Runnable action = duringNextFlush.getAndSet(null);
+        if (action != null) {
+            action.run();
+        }
+        if (!channel.isOpen()) {
+            throw new AsynchronousCloseException(); // like a real channel that is closed meanwhile
+        }
+        synchronized (this) { // not earlier: a flush only counts when it is finished
+            if (latestFlush.getOrDefault(file, 0L) < number) {
+                latestFlush.put(file, number);
+                flushed.put(file, content);
+            }
+        }
     }
 
     /** Call this after closing the log. */
     synchronized void losePower(Random random) throws IOException {
+        copyAfterPowerLoss(random, null);
+        flushed.clear();
+    }
+
+    /**
+     * Writes what a power loss at this moment would leave behind. The log can be in use.
+     *
+     * @param target the directory for the files, or null to replace the originals
+     */
+    synchronized void copyAfterPowerLoss(Random random, Path target) throws IOException {
         for (Map.Entry<Path, byte[]> entry : flushed.entrySet()) {
             byte[] safe = entry.getValue();
             byte[] written = Files.readAllBytes(entry.getKey());
@@ -44,9 +97,9 @@ final class PowerLossDisk implements FileOpener {
             if (survived.length > 0 && random.nextBoolean()) {
                 survived[random.nextInt(survived.length)] ^= 0x55;
             }
-            Files.write(entry.getKey(), TestBatches.join(safe, survived));
+            Path file = target == null ? entry.getKey() : target.resolve(entry.getKey().getFileName());
+            Files.write(file, TestBatches.join(safe, survived));
         }
-        flushed.clear();
     }
 
     private final class TrackingChannel extends FileChannel {
@@ -60,7 +113,7 @@ final class PowerLossDisk implements FileOpener {
 
         @Override
         public void force(boolean metaData) throws IOException {
-            onFlush(file);
+            flush(file, this);
         }
 
         @Override

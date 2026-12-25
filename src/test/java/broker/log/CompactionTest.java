@@ -198,6 +198,38 @@ class CompactionTest {
     }
 
     @Test
+    void filesCanBeReplacedWhileWritersWaitForAFlush() throws Exception {
+        AtomicBoolean done = new AtomicBoolean();
+        try (PartitionLog log = PartitionLog.open(dir, LogSettings.flushAlways(200), new PowerLossDisk(1));
+                ExecutorService executor = Executors.newFixedThreadPool(8)) {
+            List<Future<Integer>> writers = new ArrayList<>();
+            for (int i = 0; i < 8; i++) {
+                String key = "k" + i;
+                writers.add(executor.submit(() -> {
+                    int count = 0;
+                    for (; !done.get(); count++) {
+                        log.append(batch(NONE, message(key, "v" + count)));
+                    }
+                    return count;
+                }));
+            }
+            int changedFiles = 0;
+            long end = System.nanoTime() + 1_500_000_000L;
+            while (System.nanoTime() < end) {
+                changedFiles += log.compact(NOW, MANY);
+            }
+            done.set(true);
+            for (int i = 0; i < 8; i++) {
+                int count = writers.get(i).get();
+                assertTrue(count > 0);
+                String last = "k" + i + "=v" + (count - 1);
+                assertTrue(readAll(log).containsValue(last), last);
+            }
+            assertTrue(changedFiles > 0);
+        }
+    }
+
+    @Test
     void aLogCanBeDeletedWhileItIsCompacted() throws Exception {
         Random random = new Random();
         for (int round = 0; round < 30; round++) {
@@ -262,6 +294,11 @@ class CompactionTest {
             }
             assertTrue(changedFiles > 10);
         }
+    }
+
+    /** Returns a batch with one message that has this key. */
+    static byte[] keyed(String key) throws IOException {
+        return batch(NONE, message(key, "value"));
     }
 
     private static Message message(String key, String value) {

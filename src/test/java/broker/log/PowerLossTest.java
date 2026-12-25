@@ -1,13 +1,21 @@
 package broker.log;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -39,6 +47,59 @@ class PowerLossTest {
             }
             disk.losePower(random);
         }
+    }
+
+    /** Many threads share each flush. Whatever was confirmed or visible before the power loss is still there. */
+    @Test
+    void messagesFromManyThreadsSurviveAPowerLoss() throws Exception {
+        long seed = System.nanoTime();
+        Random random = new Random(seed);
+        int checked = 0;
+        for (int round = 0; round < 30; round++) {
+            String context = "seed " + seed + ", round " + round;
+            Path copy = Files.createDirectories(dir.resolve("copy-" + round));
+            int batchesPerFile = List.of(2, 3, 5, 10_000).get(random.nextInt(4));
+            LogSettings settings = LogSettings.flushAlways(batchesPerFile * 64);
+            PowerLossDisk disk = new PowerLossDisk(random.nextInt(3));
+            Map<Long, byte[]> confirmed = new ConcurrentHashMap<>();
+            Map<Long, byte[]> expected;
+            long visibleEnd;
+            AtomicBoolean done = new AtomicBoolean();
+            try (PartitionLog log = PartitionLog.open(dir.resolve("log-" + round), settings, disk);
+                    ExecutorService executor = Executors.newFixedThreadPool(8)) {
+                List<Future<Void>> writers = new ArrayList<>();
+                for (int i = 0; i < 8; i++) {
+                    int producer = i;
+                    writers.add(executor.submit(() -> {
+                        for (int number = 0; !done.get(); number++) {
+                            byte[] batch = TestBatches.numbered(1, producer, 0, number);
+                            long offset = log.append(batch.clone());
+                            assertTrue(log.endOffset() > offset);
+                            assertEquals(offset, log.append(batch.clone())); // repeated
+                            confirmed.put(offset, TestBatches.stored(batch, offset));
+                        }
+                        return null;
+                    }));
+                }
+                Thread.sleep(random.nextInt(30));
+                expected = Map.copyOf(confirmed);
+                visibleEnd = log.endOffset();
+                disk.copyAfterPowerLoss(random, copy);
+                done.set(true);
+                for (Future<Void> writer : writers) {
+                    writer.get();
+                }
+                assertEquals(confirmed.size(), log.endOffset());
+            }
+            try (PartitionLog log = PartitionLog.open(copy, settings)) {
+                assertTrue(log.endOffset() >= visibleEnd, context);
+                for (Map.Entry<Long, byte[]> entry : expected.entrySet()) {
+                    assertArrayEquals(entry.getValue(), log.read(entry.getKey(), 1, true), context);
+                }
+            }
+            checked += expected.size();
+        }
+        assertTrue(checked > 100);
     }
 
     /** With interval flushing, everything up to the last flush survives, and the log always opens again. */
