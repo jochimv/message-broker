@@ -17,6 +17,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 /** Killing the process does not test flushing, because the operating system still has the data. This does. */
@@ -51,11 +52,12 @@ class PowerLossTest {
 
     /** Many threads share each flush. Whatever was confirmed or visible before the power loss is still there. */
     @Test
+    @Timeout(120)
     void messagesFromManyThreadsSurviveAPowerLoss() throws Exception {
         long seed = System.nanoTime();
         Random random = new Random(seed);
         int checked = 0;
-        for (int round = 0; round < 30; round++) {
+        for (int round = 0; round < 30 || checked <= 100; round++) { // slow computers need more rounds
             String context = "seed " + seed + ", round " + round;
             Path copy = Files.createDirectories(dir.resolve("copy-" + round));
             int batchesPerFile = List.of(2, 3, 5, 10_000).get(random.nextInt(4));
@@ -99,7 +101,6 @@ class PowerLossTest {
             }
             checked += expected.size();
         }
-        assertTrue(checked > 100);
     }
 
     /** With interval flushing, everything up to the last flush survives, and the log always opens again. */

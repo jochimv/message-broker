@@ -42,7 +42,11 @@ class TlsTest {
     void startServer() throws Exception {
         keyStore = TestKeys.create(dir);
         stores = Stores.open(dir.resolve("data"), LogSettings.flushAlways(1_000_000), 60_000);
-        server = BrokerServer.bind("127.0.0.1", 0, new ConnectionLimits(1000, 10, 300),
+        startServer(30_000); // the first handshake can take seconds when the computer is busy
+    }
+
+    private void startServer(int idleMillis) throws Exception {
+        server = BrokerServer.bind("127.0.0.1", 0, new ConnectionLimits(idleMillis, 10, 300),
                 new Security(Tls.load(keyStore, TestKeys.PASSWORD), null));
         server.start(new RequestRouter(new BrokerIdentity(0, "localhost", server.port()), stores, Retention.FOREVER));
     }
@@ -73,7 +77,16 @@ class TlsTest {
             plain.getOutputStream().write(REQUEST);
             assertAnswered(encrypted);
             assertEndsWithoutAnswer(plain);
-            assertEndsWithoutAnswer(silent); // after the time limit for idle connections
+            assertAnswered(encrypted);
+        }
+    }
+
+    @Test
+    void clientsThatNeverSayAnythingAreClosed() throws Exception {
+        server.close();
+        startServer(1000);
+        try (Socket silent = new Socket("127.0.0.1", server.port())) {
+            assertEndsWithoutAnswer(silent);
         }
     }
 
