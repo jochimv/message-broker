@@ -76,22 +76,27 @@ def main():
             check(create(broker.address, NewTopic("orders", 3, 1)), KafkaError.TOPIC_ALREADY_EXISTS)
             check(create(broker.address, NewTopic("bad name", 1, 1)), KafkaError.TOPIC_EXCEPTION)
             check(create(broker.address, NewTopic("copies", 1, 2)), KafkaError.INVALID_REPLICATION_FACTOR)
-            check(create(broker.address, NewTopic("settings", 1, 1, config={"cleanup.policy": "compact"})),
+            check(create(broker.address, NewTopic("settings", 1, 1, config={"cleanup.policy": "sometimes"})),
                   KafkaError.INVALID_CONFIG)
+            check(create(broker.address, NewTopic("latest", 1, 1, config={"cleanup.policy": "compact"})), None)
+            check(settings(broker.address, "latest")["cleanup.policy"], "compact")
             check(list_topics(broker.address, "missing"), {"missing": (KafkaError.UNKNOWN_TOPIC_OR_PART, [])})
-            check(list_topics(broker.address), {"orders": (None, [0, 1, 2])})
+            check(list_topics(broker.address), {"orders": (None, [0, 1, 2]), "latest": (None, [0])})
             check(add_partitions(broker.address, "orders", 5), None)
             check(add_partitions(broker.address, "orders", 5), KafkaError.INVALID_PARTITIONS)
             check(add_partitions(broker.address, "missing", 5), KafkaError.UNKNOWN_TOPIC_OR_PART)
-            check(settings(broker.address, "orders"), {"retention.ms": "-1", "retention.bytes": "-1"})
+            check(settings(broker.address, "orders"),
+                  {"retention.ms": "-1", "retention.bytes": "-1", "cleanup.policy": "delete"})
             check(change_setting(broker.address, "orders", "retention.ms", "1000"), None)
             check(change_setting(broker.address, "orders", "retention.bytes", "2000"), None)
             check(change_setting(broker.address, "orders", "retention.ms", None), None)
-            check(change_setting(broker.address, "orders", "cleanup.policy", "compact"), KafkaError.INVALID_CONFIG)
+            check(change_setting(broker.address, "orders", "cleanup.policy", "sometimes"), KafkaError.INVALID_CONFIG)
+            check(change_setting(broker.address, "orders", "cleanup.policy", "compact"), None)
             check(change_setting(broker.address, "x", "retention.ms", "1"), KafkaError.UNKNOWN_TOPIC_OR_PART)
         with Broker(data_dir, "--retention.ms=5000") as broker:
-            check(list_topics(broker.address), {"orders": (None, [0, 1, 2, 3, 4])})
-            check(settings(broker.address, "orders"), {"retention.ms": "5000", "retention.bytes": "2000"})
+            check(list_topics(broker.address), {"orders": (None, [0, 1, 2, 3, 4]), "latest": (None, [0])})
+            check(settings(broker.address, "orders"),
+                  {"retention.ms": "5000", "retention.bytes": "2000", "cleanup.policy": "compact"})
     print("OK: topics are created, grow, survive a restart and are refused when invalid")
 
 
