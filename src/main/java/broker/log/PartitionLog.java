@@ -745,7 +745,9 @@ public final class PartitionLog implements AutoCloseable {
         List<Path> files;
         try (Stream<Path> entries = Files.list(directory)) {
             files = entries.filter(file -> Segment.isSegmentFile(file)
-                    || isCompacting(file) || file.getFileName().toString().startsWith(START_FILE)).toList(); // also its temporary file
+                    || isCompacting(file)
+                    || file.getFileName().toString().startsWith(START_FILE)) // also its temporary file
+                    .toList();
         }
         for (Path file : files) {
             Files.deleteIfExists(file);

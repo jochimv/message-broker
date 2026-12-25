@@ -1,6 +1,7 @@
 package broker.group;
 
 import broker.log.Journal;
+import broker.log.JournalWriter;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
@@ -17,8 +18,7 @@ import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * The committed offsets of all consumer groups. Every commit becomes one entry of a journal file. An entry without
- * offsets deletes the group. If a broken disk
- * damages the journal, consumers read some messages again.
+ * offsets deletes the group. If a broken disk damages the journal, consumers read some messages again.
  */
 public final class OffsetStore implements AutoCloseable {
     private static final long DEFAULT_COMPACT_AFTER_BYTES = 1024 * 1024;
@@ -27,10 +27,12 @@ public final class OffsetStore implements AutoCloseable {
     private final Map<String, Map<TopicPartition, CommittedOffset>> groups = new HashMap<>(); // guarded by lock
     private final Map<String, Long> lastUses = new HashMap<>(); // System.nanoTime() for each group, guarded by lock
     private final Journal journal; // guarded by lock
+    private final JournalWriter writer;
     private volatile boolean closed;
 
     private OffsetStore(Journal journal) {
         this.journal = journal;
+        this.writer = new JournalWriter(journal, lock, this::currentEntries);
     }
 
     public static OffsetStore open(Path dataDir) throws IOException {
@@ -81,15 +83,7 @@ public final class OffsetStore implements AutoCloseable {
         if (offsets.isEmpty()) {
             return;
         }
-        byte[] entry = encode(group, offsets);
-        lock.lock();
-        try {
-            journal.add(entry);
-            apply(group, offsets);
-            journal.compactIfNeeded(this::currentEntries);
-        } finally {
-            lock.unlock();
-        }
+        writer.add(encode(group, offsets), () -> apply(group, offsets));
     }
 
     /** Forgets the offsets of all groups for this topic, and returns after that is on disk. */

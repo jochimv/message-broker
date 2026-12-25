@@ -99,6 +99,7 @@ class SharedFlushTest {
             waitForFile(2);
             Future<Long> fourth = executor.submit(() -> log.append(CompactionTest.keyed("a")));
             waitForFile(3);
+            waitForContent(3); // until then, the log may not know yet that the file before is complete
             assertEquals(2, log.compact(0, 1000)); // also replaces the file that is being flushed
             mayContinue.countDown();
             assertEquals(1, second.get(20, TimeUnit.SECONDS));
@@ -130,6 +131,14 @@ class SharedFlushTest {
         long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
         while (Files.notExists(dir.resolve("log").resolve(Segment.fileName(baseOffset)))) {
             assertTrue(System.nanoTime() < end, "no file for offset " + baseOffset);
+            Thread.sleep(5);
+        }
+    }
+
+    private void waitForContent(long baseOffset) throws Exception {
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (Files.size(dir.resolve("log").resolve(Segment.fileName(baseOffset))) == 0) {
+            assertTrue(System.nanoTime() < end, "no message with offset " + baseOffset);
             Thread.sleep(5);
         }
     }

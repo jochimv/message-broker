@@ -3,6 +3,7 @@ package broker.transaction;
 import broker.group.CommittedOffset;
 import broker.group.TopicPartition;
 import broker.log.Journal;
+import broker.log.JournalWriter;
 import broker.log.ProducerIds;
 import broker.protocol.ErrorCode;
 import broker.transaction.TransactionState.Phase;
@@ -45,7 +46,10 @@ public final class TransactionCoordinator implements AutoCloseable {
         private final String transactionalId;
         /** Held during every step, so a transaction never ends while one of its messages is being stored. */
         private final ReentrantLock lock = new ReentrantLock();
-        /** Null until the first start is stored, and after the program was forgotten. Changed while holding both this lock and the one of the journal. */
+        /**
+         * Null until the first start is stored, and after the program was forgotten. Changed with the lock of the
+         * journal, while the thread that wants the change also holds this lock.
+         */
         private volatile TransactionState state;
         /** When to abort it if it is ongoing, try again to finish it, or forget the program. Guarded by lock. */
         private long deadline;
@@ -62,12 +66,14 @@ public final class TransactionCoordinator implements AutoCloseable {
     private final Map<Long, Entry> byProducerId = new ConcurrentHashMap<>();
     private final ReentrantLock journalLock = new ReentrantLock();
     private final Journal journal; // guarded by journalLock
+    private final JournalWriter writer;
     private volatile boolean closed;
 
     private TransactionCoordinator(Journal journal, ProducerIds producerIds, Participants participants,
             long expirationNanos) {
         this.expirationNanos = expirationNanos;
         this.journal = journal;
+        this.writer = new JournalWriter(journal, journalLock, this::currentEntries);
         this.producerIds = producerIds;
         this.participants = participants;
     }
@@ -301,14 +307,7 @@ public final class TransactionCoordinator implements AutoCloseable {
     }
 
     private void save(Entry entry, TransactionState state) throws IOException {
-        journalLock.lock();
-        try {
-            journal.add(state.encode(entry.transactionalId));
-            entry.state = state;
-            journal.compactIfNeeded(this::currentEntries);
-        } finally {
-            journalLock.unlock();
-        }
+        writer.add(state.encode(entry.transactionalId), () -> entry.state = state);
     }
 
     private List<byte[]> currentEntries() {

@@ -76,16 +76,26 @@ public final class Journal implements AutoCloseable {
 
     /** Adds an entry and returns after it is on disk. */
     public void add(byte[] content) throws IOException {
+        addAll(List.of(content));
+    }
+
+    /** Adds entries and returns after all are on disk. A crash can leave only the first ones. */
+    void addAll(List<byte[]> contents) throws IOException {
         requireUsable();
+        boolean stored = false;
         try {
-            ByteBuffer entry = encode(content);
-            int size = entry.remaining();
-            write(channel, entry, bytes);
+            long end = bytes;
+            for (byte[] content : contents) {
+                ByteBuffer entry = encode(content);
+                int size = entry.remaining();
+                write(channel, entry, end);
+                end += size;
+            }
             channel.force(false);
-            bytes += size;
-        } catch (IOException e) {
-            failed = true;
-            throw e;
+            bytes = end;
+            stored = true;
+        } finally {
+            failed |= !stored;
         }
     }
 
