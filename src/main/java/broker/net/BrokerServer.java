@@ -102,7 +102,8 @@ public final class BrokerServer implements AutoCloseable {
                 if (listener.isClosed()) { // close() may have missed this one
                     closeQuietly(socket);
                 }
-                Thread.ofVirtual().name("connection-" + socket.getRemoteSocketAddress()).start(() -> serve(socket, router));
+                Thread.ofVirtual().name("connection-" + socket.getRemoteSocketAddress())
+                        .start(() -> serve(socket, router));
             } catch (IOException e) {
                 if (!listener.isClosed()) {
                     LOG.log(Level.ERROR, "Cannot accept a connection", e);

@@ -180,6 +180,7 @@ The checks in `src/test/python` start the built broker and use a real client:
 
 ```
 pip install -r src/test/python/requirements.txt
+python src/test/python/all.py                  # all of the following, with 20 rounds of crash.py
 python src/test/python/hello.py                # connects and reads the supported versions
 python src/test/python/topics.py               # creates topics, also across a restart
 python src/test/python/delete.py               # deletes topics in use, and kills the broker meanwhile
@@ -204,7 +205,7 @@ python src/test/python/crash.py 200            # kills the broker 200 times and 
 
 | Package | Responsibility |
 |---|---|
-| `broker.app` | Settings and startup |
+| `broker.app` | Settings, startup and the metrics page |
 | `broker.auth` | Users and how they prove who they are |
 | `broker.net` | Connections, one virtual thread each, and splitting them into requests |
 | `broker.protocol` | Reading requests and writing responses, for each version |
@@ -212,4 +213,4 @@ python src/test/python/crash.py 200            # kills the broker 200 times and 
 | `broker.group` | Members and committed offsets of consumer groups |
 | `broker.transaction` | Which transactions are open, and how each one ends |
 | `broker.topic` | The list of topics, and the log of each partition |
-| `broker.log` | Files on disk: segments, search by offset, recovery |
+| `broker.log` | Files on disk: segments, search by offset, recovery, compaction, journals |
