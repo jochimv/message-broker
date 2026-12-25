@@ -123,10 +123,12 @@ class BrokerServerTest {
             try (Socket socket = connect()) {
                 socket.getOutputStream().write(garbage);
             }
-        }
-        try (Socket socket = connect()) {
-            socket.getOutputStream().write(request(3));
-            assertAnswered(socket, 3);
+            if (i % 50 == 49) { // also gives the server time to accept the others, see MAX_CONNECTIONS
+                try (Socket socket = connect()) {
+                    socket.getOutputStream().write(request(i));
+                    assertAnswered(socket, i);
+                }
+            }
         }
     }
 
