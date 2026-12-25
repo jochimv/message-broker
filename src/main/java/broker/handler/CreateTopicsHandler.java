@@ -43,7 +43,7 @@ public final class CreateTopicsHandler {
             return new TopicResult(name, ErrorCode.INVALID_TOPIC,
                     "Use 1 to 249 letters, digits, dots, underscores and hyphens, but not '.' or '..'");
         }
-        if (topics.find(name) != null) {
+        if (topics.isTaken(name)) {
             return alreadyExists(name);
         }
         TopicSettings settings = TopicSettings.DEFAULT;
@@ -107,6 +107,6 @@ public final class CreateTopicsHandler {
     }
 
     private static TopicResult alreadyExists(String name) {
-        return new TopicResult(name, ErrorCode.TOPIC_ALREADY_EXISTS, "A topic with this name already exists");
+        return new TopicResult(name, ErrorCode.TOPIC_ALREADY_EXISTS, "A topic with this name already exists. Upper and lower case do not count");
     }
 }

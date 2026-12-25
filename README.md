@@ -89,6 +89,9 @@ other than gzip, are not compacted and do not replace older ones.
 
 No other topic settings are supported.
 
+Two topics cannot have names that differ only in upper and lower case, because some systems would store them in the
+same files.
+
 ### Encryption and logins
 
 Create a key with the tool that comes with the JDK. The names after `SAN=` are those that clients connect to:

@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.SortedMap;
 import java.util.TreeMap;
 import java.util.function.UnaryOperator;
+import java.util.stream.Stream;
 
 /**
  * All topics of this broker. A topic becomes visible only after it is safely on disk.
@@ -46,17 +47,25 @@ public final class TopicRegistry {
     }
 
     /**
-     * @return false if a topic with this name already exists or is not completely deleted yet
+     * @return false if the name is taken, see {@link #isTaken}
      * @throws IOException if the topic could not be saved; it is then not created
      */
     public synchronized boolean create(Topic topic) throws IOException {
-        if (topics.containsKey(topic.name()) || deleting.containsKey(topic.name())) {
+        if (isTaken(topic.name())) {
             return false;
         }
         SortedMap<String, Topic> changed = new TreeMap<>(topics);
         changed.put(topic.name(), topic);
         replace(changed, deleting);
         return true;
+    }
+
+    /**
+     * Whether a topic with this name exists or is not completely deleted yet. Upper and lower case make no difference:
+     * names become directories, and on Windows and macOS two such topics would write to the same files.
+     */
+    public synchronized boolean isTaken(String name) {
+        return Stream.concat(topics.keySet().stream(), deleting.keySet().stream()).anyMatch(name::equalsIgnoreCase);
     }
 
     /**

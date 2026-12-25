@@ -43,6 +43,19 @@ class TopicRegistryTest {
         assertEquals(3, TopicRegistry.open(dir).find("orders").partitionCount());
     }
 
+    /** Otherwise both would use the same files on Windows, and confirmed messages would be lost. */
+    @Test
+    void namesThatDifferOnlyInCaseAreTheSame() throws IOException {
+        TopicRegistry registry = TopicRegistry.open(dir);
+        registry.create(new Topic("orders", 1));
+        assertFalse(registry.create(new Topic("Orders", 1)));
+        assertTrue(registry.create(new Topic("orders2", 1)));
+        Topic orders = registry.startDeletion("orders");
+        assertFalse(registry.create(new Topic("ORDERS", 1))); // the files still exist
+        registry.finishDeletion(orders);
+        assertTrue(registry.create(new Topic("ORDERS", 1)));
+    }
+
     @Test
     void deletedTopicIsHiddenButKeepsItsNameUntilItsDataIsGone() throws IOException {
         TopicRegistry registry = TopicRegistry.open(dir);
