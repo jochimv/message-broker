@@ -13,6 +13,8 @@ It is a learning project, written from the public protocol documentation. It is 
 - Lets consumers form groups, which share the partitions and remember how far they have read.
   Members with a fixed name (`group.instance.id`) can restart without disturbing the others
 - Supports transactions: messages in several partitions, and the position of a reader, count together or not at all
+- Deletes old messages by age or size, or keeps only the latest message of each key
+- Can require encryption and passwords, and shows numbers about itself on a web page
 - Accepts messages without compression and with gzip, snappy, lz4 or zstd
 - Keeps every confirmed message when the process is killed, and removes half-written ones at the next start
 
