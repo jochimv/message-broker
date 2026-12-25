@@ -1,6 +1,7 @@
 package broker.handler;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import broker.group.GroupCoordinator;
 import broker.group.TopicPartition;
@@ -28,7 +29,9 @@ import broker.protocol.TxnOffsetCommitRequest;
 import broker.topic.Topic;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -55,6 +58,34 @@ class TransactionHandlerTest {
     @AfterEach
     void close() throws IOException {
         stores.close();
+    }
+
+    @Test
+    void theEndReachesManyPartitionsEvenIfSomeFailAtFirst() throws Exception {
+        int count = 40;
+        stores.topics().create(new Topic("many", count));
+        Set<TopicPartition> partitions = new HashSet<>();
+        byte[] batch = TestBatches.transactional(2, 7, 0, 0);
+        for (int i = 0; i < count; i++) {
+            partitions.add(new TopicPartition("many", i));
+            stores.logs().find("many", i).append(batch.clone());
+        }
+        partitions.add(new TopicPartition("missing", 0)); // as if it was deleted
+        TransactionParticipants participants = new TransactionParticipants(stores.topics(), stores.logs(),
+                stores.offsets(), new AppendSignal());
+
+        stores.logs().find("many", 20).close();
+        assertThrows(IOException.class, () -> participants.endTransaction(partitions, 7, (short) 0, true));
+        for (int i = 0; i < count; i++) {
+            if (i != 20) {
+                PartitionLog log = stores.logs().find("many", i);
+                assertEquals(3, log.lastStableOffset());
+                assertEquals(3, log.endOffset());
+            }
+        }
+        partitions.remove(new TopicPartition("many", 20));
+        participants.endTransaction(partitions, 7, (short) 0, true); // again, which changes nothing
+        assertEquals(3, stores.logs().find("many", 39).endOffset());
     }
 
     @Test

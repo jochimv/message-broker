@@ -282,9 +282,7 @@ public final class TransactionCoordinator implements AutoCloseable {
     private void finish(Entry entry) throws IOException {
         TransactionState state = entry.state;
         boolean commit = state.phase() == Phase.COMMITTING;
-        for (TopicPartition partition : state.partitions()) {
-            participants.endTransaction(partition, state.producerId(), state.producerEpoch(), commit);
-        }
+        participants.endTransaction(state.partitions(), state.producerId(), state.producerEpoch(), commit);
         if (commit) {
             for (Map.Entry<String, Map<TopicPartition, CommittedOffset>> group : state.offsets().entrySet()) {
                 participants.commitOffsets(group.getKey(), group.getValue());

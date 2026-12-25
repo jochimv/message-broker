@@ -20,21 +20,16 @@ import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
 import java.nio.channels.ClosedChannelException;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
 /** Stores messages. Each partition in a request succeeds or fails on its own. */
 public final class ProduceHandler {
     private static final Logger LOG = System.getLogger(ProduceHandler.class.getName());
     private static final long NONE = -1;
-    /** Disks confirm several files at once much faster than one after another. More threads hardly help. */
-    private static final int MAX_AT_ONCE = 16;
 
     private final PartitionLogs logs;
     private final AppendSignal signal;
@@ -60,7 +55,7 @@ public final class ProduceHandler {
         }
         // Messages for the same partition must keep their order.
         boolean atOnce = different.size() == tasks.size();
-        Iterator<PartitionResult> stored = run(tasks, atOnce ? MAX_AT_ONCE : 1).iterator();
+        Iterator<PartitionResult> stored = Parallel.run(tasks, atOnce ? Parallel.MAX_THREADS : 1).iterator();
         List<TopicResult> results = new ArrayList<>();
         for (TopicData topic : request.topics()) {
             List<PartitionResult> partitions = new ArrayList<>();
@@ -70,28 +65,6 @@ public final class ProduceHandler {
             results.add(new TopicResult(topic.name(), partitions));
         }
         return new ProduceResponse(results);
-    }
-
-    /** Runs the tasks in up to this many threads, one of which is the caller's. Results keep the order of the tasks. */
-    private static List<PartitionResult> run(List<Supplier<PartitionResult>> tasks, int threads) {
-        PartitionResult[] results = new PartitionResult[tasks.size()];
-        AtomicInteger next = new AtomicInteger();
-        Runnable worker = () -> {
-            for (int i = next.getAndIncrement(); i < results.length; i = next.getAndIncrement()) {
-                results[i] = tasks.get(i).get();
-            }
-        };
-        List<CompletableFuture<Void>> helpers = new ArrayList<>();
-        for (int i = 1; i < Math.min(threads, results.length); i++) {
-            helpers.add(CompletableFuture.runAsync(worker, Thread::startVirtualThread));
-        }
-        try {
-            worker.run();
-        } finally {
-            // Unlike other ways to wait, join never interrupts the helpers, which would close the files they use.
-            CompletableFuture.allOf(helpers.toArray(CompletableFuture[]::new)).join();
-        }
-        return Arrays.asList(results);
     }
 
     private PartitionResult store(String topic, PartitionData partition) {
