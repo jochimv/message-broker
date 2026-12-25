@@ -22,6 +22,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.stream.Collectors;
 
 /** Remembers how far each consumer group has read. */
 public final class GroupOffsetsHandler {
@@ -70,19 +71,21 @@ public final class GroupOffsetsHandler {
         }
         try {
             return groups.use(request.groupId(), group -> group.commit(request.generation(), request.memberId(),
-                    request.instanceId(), () -> commit(request.groupId(), valid)));
+                    request.instanceId(), () -> commit(topics, offsets, request.groupId(), valid)));
         } catch (IOException e) {
             LOG.log(Level.ERROR, "Cannot store the offsets of group " + request.groupId(), e);
             return ErrorCode.STORAGE_ERROR;
         }
     }
 
-    private void commit(String group, Map<TopicPartition, CommittedOffset> valid) throws IOException {
+    /** Stores offsets for topics that existed a moment ago. */
+    static void commit(TopicRegistry topics, OffsetStore offsets, String group,
+            Map<TopicPartition, CommittedOffset> valid) throws IOException {
         offsets.commit(group, valid);
-        for (TopicPartition partition : valid.keySet()) {
-            if (topics.find(partition.topic()) == null) {
+        for (String topic : valid.keySet().stream().map(TopicPartition::topic).collect(Collectors.toSet())) {
+            if (topics.find(topic) == null) {
                 // Deleted since the check, so the deletion may not have seen these offsets.
-                offsets.deleteTopic(partition.topic());
+                offsets.deleteTopic(topic);
             }
         }
     }

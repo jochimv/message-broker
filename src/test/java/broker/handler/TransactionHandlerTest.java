@@ -1,8 +1,10 @@
 package broker.handler;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import broker.group.CommittedOffset;
 import broker.group.GroupCoordinator;
 import broker.group.TopicPartition;
 import broker.log.LogSettings;
@@ -12,6 +14,7 @@ import broker.protocol.AddOffsetsToTxnRequest;
 import broker.protocol.AddPartitionsToTxnRequest;
 import broker.protocol.AddPartitionsToTxnRequest.TopicPartitions;
 import broker.protocol.ByteReader;
+import broker.protocol.DeleteTopicsRequest;
 import broker.protocol.EndTxnRequest;
 import broker.protocol.ErrorCode;
 import broker.protocol.Hex;
@@ -29,9 +32,14 @@ import broker.protocol.TxnOffsetCommitRequest;
 import broker.topic.Topic;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -86,6 +94,33 @@ class TransactionHandlerTest {
         partitions.remove(new TopicPartition("many", 20));
         participants.endTransaction(partitions, 7, (short) 0, true); // again, which changes nothing
         assertEquals(3, stores.logs().find("many", 39).endOffset());
+    }
+
+    @Test
+    void offsetsNeverOutliveTheirTopic() throws Exception {
+        TransactionParticipants participants = new TransactionParticipants(stores.topics(), stores.logs(),
+                stores.offsets(), new AppendSignal());
+        DeleteTopicsHandler deletion = new DeleteTopicsHandler(stores.topics(), stores.logs(), stores.offsets(),
+                new AppendSignal());
+        TopicPartition partition = new TopicPartition("short", 0);
+        Map<TopicPartition, CommittedOffset> offsets = new HashMap<>();
+        offsets.put(partition, new CommittedOffset(5, null));
+        for (int i = 0; i < 100_000; i++) { // storing takes a while, so the topic can disappear meanwhile
+            offsets.put(new TopicPartition("t", i), new CommittedOffset(5, null));
+        }
+        try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+            for (int i = 0; i < 20; i++) {
+                stores.topics().create(new Topic("short", 1));
+                Future<?> commit = executor.submit(() -> {
+                    participants.commitOffsets("g", offsets);
+                    return null;
+                });
+                Thread.sleep(i);
+                deletion.handle(new DeleteTopicsRequest(List.of("short")));
+                commit.get();
+                assertNull(stores.offsets().find("g", partition), "round " + i);
+            }
+        }
     }
 
     @Test
