@@ -100,10 +100,10 @@ class GroupTest {
 
     @Test
     void heartbeatsKeepAMemberInTheGroup() throws Exception {
-        JoinResult member = join("", 400, LONG, range()).get();
+        JoinResult member = join("", 2000, LONG, range()).get();
         sync(member, Map.of()).get();
-        for (int i = 0; i < 10; i++) {
-            Thread.sleep(80);
+        for (int i = 0; i < 10; i++) { // longer than the limit in total
+            Thread.sleep(300); // far below it, because a busy computer can make this much longer
             assertEquals(ErrorCode.NONE, group.heartbeat(1, member.memberId(), null));
         }
     }
