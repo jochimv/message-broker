@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicReference;
 final class PowerLossDisk implements FileOpener {
     private final Map<Path, byte[]> flushed = new HashMap<>();
     private final AtomicReference<Runnable> duringNextFlush = new AtomicReference<>();
+    private final AtomicReference<Error> nextWriteFailure = new AtomicReference<>();
     private final Map<Path, Long> latestFlush = new HashMap<>();
     private final int flushMillis;
     private long flushes;
@@ -47,6 +48,11 @@ final class PowerLossDisk implements FileOpener {
     /** Runs this in the middle of the next flush. */
     void duringNextFlush(Runnable action) {
         duringNextFlush.set(action);
+    }
+
+    /** The next write stores one half and then fails like this. */
+    void failNextWrite(Error failure) {
+        nextWriteFailure.set(failure);
     }
 
     private void flush(Path file, FileChannel channel) throws IOException {
@@ -123,6 +129,11 @@ final class PowerLossDisk implements FileOpener {
 
         @Override
         public int write(ByteBuffer source, long position) throws IOException {
+            Error failure = nextWriteFailure.getAndSet(null);
+            if (failure != null) {
+                real.write(source.slice(source.position(), source.remaining() / 2), position);
+                throw failure;
+            }
             return real.write(source, position);
         }
 

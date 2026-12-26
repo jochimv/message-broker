@@ -88,7 +88,7 @@ public final class PartitionLog implements AutoCloseable {
         try {
             log.openSegments();
             return log;
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException | Error e) {
             log.close();
             throw e;
         }
@@ -316,7 +316,7 @@ public final class PartitionLog implements AutoCloseable {
             segment = Segment.open(closed.file(), opener);
             segment.scan(false, (batch, data, at) -> { });
             return segment;
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException | Error e) {
             failed = true;
             if (segment != null) {
                 segment.close();
@@ -501,7 +501,7 @@ public final class PartitionLog implements AutoCloseable {
     private void flushOutsideLock(Segment segment) throws IOException {
         try {
             segment.flush();
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException | Error e) {
             appendLock.lock();
             try {
                 boolean wasFull = segments.lastEntry().getValue() != segment;
@@ -535,12 +535,11 @@ public final class PartitionLog implements AutoCloseable {
         try {
             segmentFor(size).append(data, baseOffset, latestTime);
             unflushed = true;
-        } catch (IOException e) {
-            // It is unknown what reached the disk, and flushing again could wrongly report success.
-            failed = true;
+            remember(RecordBatch.readHeader(data, 0), data, 0); // numbered batches and markers always come alone
+        } catch (IOException | RuntimeException | Error e) { // for example if there is not enough memory
+            failed = true; // it is unknown what reached the disk
             throw e;
         }
-        remember(RecordBatch.readHeader(data, 0), data, 0); // numbered batches and markers always come alone
         nextOffset = newOffset;
         if (!settings.flushesEveryAppend()) {
             endOffset = newOffset;
@@ -554,9 +553,6 @@ public final class PartitionLog implements AutoCloseable {
         try {
             requireUsable();
             flushIfNeeded();
-        } catch (IOException e) {
-            failed = true;
-            throw e;
         } finally {
             appendLock.unlock();
         }
@@ -564,7 +560,12 @@ public final class PartitionLog implements AutoCloseable {
 
     private void flushIfNeeded() throws IOException {
         if (unflushed) {
-            segments.lastEntry().getValue().flush();
+            try {
+                segments.lastEntry().getValue().flush();
+            } catch (IOException | RuntimeException | Error e) {
+                failed = true; // flushing again could wrongly report success
+                throw e;
+            }
             unflushed = false;
         }
     }
