@@ -1,10 +1,20 @@
 package broker.auth;
 
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 
 /** The client simply sends the password (RFC 4616), so this is only safe on encrypted connections. */
 public final class PlainExchange implements Exchange {
     public static final String NAME = "PLAIN";
+
+    /**
+     * Checking a password takes a lot of computing time, and strangers can ask for it. So only some processors do this
+     * at the same time, and the others stay free for users who are logged in.
+     */
+    private static final Semaphore CHECKS =
+            new Semaphore(Math.max(1, Runtime.getRuntime().availableProcessors() / 4), true);
+    private static final int MAX_WAIT_SECONDS = 10;
 
     private final Users users;
     private String user;
@@ -24,11 +34,27 @@ public final class PlainExchange implements Exchange {
         if (!parts[0].isEmpty() && !parts[0].equals(name)) {
             throw new LoginFailedException("Acting as another user is not supported");
         }
-        if (!users.find(name).matches(parts[2])) {
+        if (!isCorrect(name, parts[2])) {
             throw new LoginFailedException("Unknown user or wrong password");
         }
         user = name;
         return new byte[0];
+    }
+
+    private boolean isCorrect(String name, String password) throws LoginFailedException {
+        try {
+            if (!CHECKS.tryAcquire(MAX_WAIT_SECONDS, TimeUnit.SECONDS)) {
+                throw new LoginFailedException("Too many logins at the same time");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new LoginFailedException("Interrupted");
+        }
+        try {
+            return users.find(name).matches(password);
+        } finally {
+            CHECKS.release();
+        }
     }
 
     @Override

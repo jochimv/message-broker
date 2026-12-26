@@ -17,10 +17,22 @@ import javax.net.ssl.SSLSocketFactory;
 public final class Tls {
     private static final String[] VERSIONS = {"TLSv1.3", "TLSv1.2"};
 
+    static {
+        // Java allows clients of TLS 1.2 to agree on new keys as often as they want, which costs us computing time.
+        // It reads this only once, so it has to be set before the first use.
+        setIfMissing("jdk.tls.rejectClientInitiatedRenegotiation", "true");
+    }
+
     private final SSLSocketFactory sockets;
 
     private Tls(SSLSocketFactory sockets) {
         this.sockets = sockets;
+    }
+
+    private static void setIfMissing(String name, String value) {
+        if (System.getProperty(name) == null) {
+            System.setProperty(name, value);
+        }
     }
 
     /**

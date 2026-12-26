@@ -69,6 +69,18 @@ class TlsTest {
         }
     }
 
+    /** Agreeing on keys costs the broker more than the client, so one connection must not ask for it repeatedly. */
+    @Test
+    void keysAreAgreedOnOnlyOnce() throws Exception {
+        try (SSLSocket socket = connect("TLSv1.2")) {
+            assertAnswered(socket);
+            assertThrows(IOException.class, () -> {
+                socket.startHandshake();
+                assertAnswered(socket);
+            });
+        }
+    }
+
     @Test
     void clientsWithoutEncryptionAreClosedAndDisturbNobody() throws Exception {
         try (Socket plain = new Socket("127.0.0.1", server.port());
