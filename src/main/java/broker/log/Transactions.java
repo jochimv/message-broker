@@ -1,5 +1,6 @@
 package broker.log;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -16,7 +17,11 @@ final class Transactions {
     private final Map<Long, Long> ongoing = new HashMap<>();
     private volatile long firstOngoing = NONE;
     /** By the offset of their marker. */
-    private final ConcurrentSkipListMap<Long, AbortedTransaction> aborted = new ConcurrentSkipListMap<>();
+    private final ConcurrentSkipListMap<Long, Aborted> aborted = new ConcurrentSkipListMap<>();
+
+    /** @param laterOnesFrom no transaction that ended after this one starts before this offset */
+    private record Aborted(AbortedTransaction transaction, long laterOnesFrom) {
+    }
 
     /**
      * Call this for every batch before readers can see it.
@@ -30,13 +35,18 @@ final class Transactions {
         if (batch.isControl()) {
             Long firstOffset = ongoing.remove(batch.producerId());
             if (firstOffset != null && !committed) {
-                aborted.put(batch.baseOffset(), new AbortedTransaction(batch.producerId(), firstOffset));
+                aborted.put(batch.baseOffset(), new Aborted(new AbortedTransaction(batch.producerId(), firstOffset),
+                        Math.min(findFirstOngoing(), batch.nextOffset())));
             }
         } else {
             ongoing.putIfAbsent(batch.producerId(), batch.baseOffset());
         }
         // Set after the aborted ones, so readers that get past this offset also find out what to ignore.
-        firstOngoing = ongoing.values().stream().mapToLong(Long::longValue).min().orElse(NONE);
+        firstOngoing = findFirstOngoing();
+    }
+
+    private long findFirstOngoing() {
+        return ongoing.values().stream().mapToLong(Long::longValue).min().orElse(NONE);
     }
 
     boolean isOngoing(long producerId) {
@@ -48,9 +58,18 @@ final class Transactions {
         return firstOngoing;
     }
 
-    /** Returns the aborted transactions that ended at or after the offset, in the order of their markers. */
-    List<AbortedTransaction> abortedAfter(long offset) {
-        return List.copyOf(aborted.tailMap(offset, true).values());
+    /** Returns the aborted transactions that overlap with these offsets, in the order of their markers. */
+    List<AbortedTransaction> abortedBetween(long from, long to) {
+        List<AbortedTransaction> result = new ArrayList<>();
+        for (Aborted next : aborted.tailMap(from, true).values()) {
+            if (next.transaction.firstOffset() < to) {
+                result.add(next.transaction);
+            }
+            if (next.laterOnesFrom >= to) {
+                break; // there can be very many
+            }
+        }
+        return result;
     }
 
     /** Forgets the transactions that ended before the offset, because their messages were deleted. */

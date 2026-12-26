@@ -41,10 +41,34 @@ class TransactionsTest {
             log.endTransaction(8, EPOCH, false, 1000);          // offset 6
             assertEquals(7, log.lastStableOffset());
             assertEquals(List.of(0L, 2L, 3L, 4L, 5L, 6L), offsets(log, 0, true));
-            assertEquals(List.of(new AbortedTransaction(8, 3)), log.abortedTransactions(0));
-            assertEquals(List.of(new AbortedTransaction(8, 3)), log.abortedTransactions(6));
-            assertEquals(List.of(), log.abortedTransactions(7));
+            assertEquals(List.of(new AbortedTransaction(8, 3)), aborted(log, 0, 10_000));
+            assertEquals(List.of(new AbortedTransaction(8, 3)), aborted(log, 6, 10_000));
+            assertEquals(List.of(), aborted(log, 7, 10_000));
         }
+    }
+
+    @Test
+    void readersOnlyHearAboutTransactionsInTheirMessages() throws Exception {
+        try (PartitionLog log = PartitionLog.open(dir, SETTINGS)) {
+            log.append(TestBatches.transactional(1, 1, 0, 0));  // offset 0, ends last
+            log.append(TestBatches.transactional(1, 2, 0, 0));  // offset 1
+            log.endTransaction(2, EPOCH, false, 0);             // offset 2
+            log.append(TestBatches.transactional(1, 2, 0, 1));  // offset 3
+            log.endTransaction(2, EPOCH, false, 0);             // offset 4
+            log.endTransaction(1, EPOCH, false, 0);             // offset 5
+            log.append(TestBatches.transactional(1, 2, 0, 2));  // offset 6
+            log.endTransaction(2, EPOCH, false, 0);             // offset 7
+            AbortedTransaction first = new AbortedTransaction(1, 0);
+            assertEquals(List.of(first), aborted(log, 0, 1));
+            assertEquals(List.of(new AbortedTransaction(2, 1), first), aborted(log, 1, 1));
+            assertEquals(List.of(new AbortedTransaction(2, 3), first), aborted(log, 3, 1));
+            assertEquals(List.of(first), aborted(log, 5, 1));
+            assertEquals(List.of(new AbortedTransaction(2, 6)), aborted(log, 6, 1));
+        }
+    }
+
+    private static List<AbortedTransaction> aborted(PartitionLog log, long offset, int maxBytes) throws Exception {
+        return log.abortedTransactions(offset, log.read(offset, maxBytes, true, true));
     }
 
     @Test
@@ -137,11 +161,12 @@ class TransactionsTest {
         List<Long> result = new ArrayList<>();
         long next = 0;
         while (true) {
-            ByteBuffer data = ByteBuffer.wrap(log.read(next, maxBytes, true, true));
+            byte[] batches = log.read(next, maxBytes, true, true);
+            ByteBuffer data = ByteBuffer.wrap(batches);
             if (!data.hasRemaining()) {
                 return result;
             }
-            List<AbortedTransaction> aborted = new ArrayList<>(log.abortedTransactions(next));
+            List<AbortedTransaction> aborted = new ArrayList<>(log.abortedTransactions(next, batches));
             Set<Long> ignored = new HashSet<>();
             for (int at = 0; at < data.limit(); ) {
                 RecordBatch batch = RecordBatch.readHeader(data, at);

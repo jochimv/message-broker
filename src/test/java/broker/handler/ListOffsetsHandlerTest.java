@@ -46,6 +46,22 @@ class ListOffsetsHandlerTest {
         }
     }
 
+    @Test
+    void searchesAPartitionOnlyOncePerRequest() throws Exception {
+        TopicRegistry topics = TopicRegistry.open(dir);
+        topics.create(new Topic("t", 2));
+        try (PartitionLogs logs = PartitionLogs.open(dir, topics, LogSettings.flushAlways(1_000_000))) {
+            TopicQuery query = new TopicQuery("t", List.of(new PartitionQuery(0, 5), new PartitionQuery(1, 5),
+                    new PartitionQuery(0, 6), new PartitionQuery(0, -1)));
+            List<ErrorCode> errors = new ListOffsetsHandler(logs)
+                    .handle(new ListOffsetsRequest(false, List.of(query, query))).topics().stream()
+                    .flatMap(topic -> topic.partitions().stream()).map(PartitionResult::error).toList();
+            ErrorCode ok = ErrorCode.NONE;
+            ErrorCode refused = ErrorCode.INVALID_REQUEST;
+            assertEquals(List.of(ok, ok, refused, ok, refused, refused, refused, ok), errors);
+        }
+    }
+
     private static PartitionResult find(ListOffsetsHandler handler, String topic, int partition, long timestamp) {
         return find(handler, topic, partition, timestamp, false);
     }

@@ -1,5 +1,6 @@
 package broker.handler;
 
+import broker.group.TopicPartition;
 import broker.log.PartitionLog;
 import broker.protocol.ErrorCode;
 import broker.protocol.ListOffsetsRequest;
@@ -12,6 +13,8 @@ import java.io.IOException;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
 import java.nio.channels.ClosedChannelException;
+import java.util.HashSet;
+import java.util.Set;
 
 /** Tells clients where a partition starts and ends, and where to find the messages from some time on. */
 public final class ListOffsetsHandler {
@@ -25,14 +28,17 @@ public final class ListOffsetsHandler {
     }
 
     public ListOffsetsResponse handle(ListOffsetsRequest request) {
+        // Searching takes long if messages have to be decompressed, so nobody may ask for it thousands of times.
+        Set<TopicPartition> searched = new HashSet<>();
         return new ListOffsetsResponse(request.topics().stream()
                 .map(topic -> new TopicResult(topic.name(), topic.partitions().stream()
-                        .map(partition -> find(topic.name(), partition, request.onlyCommitted()))
+                        .map(partition -> find(topic.name(), partition, request.onlyCommitted(), searched))
                         .toList()))
                 .toList());
     }
 
-    private PartitionResult find(String topic, PartitionQuery query, boolean onlyCommitted) {
+    private PartitionResult find(String topic, PartitionQuery query, boolean onlyCommitted,
+            Set<TopicPartition> searched) {
         try {
             PartitionLog log = logs.find(topic, query.index());
             if (log == null) {
@@ -45,7 +51,8 @@ public final class ListOffsetsHandler {
             if (query.timestamp() == ListOffsetsRequest.EARLIEST) {
                 return found(query, log.startOffset());
             }
-            if (query.timestamp() < 0) { // other special values belong to newer versions
+            // Other special values belong to newer versions.
+            if (query.timestamp() < 0 || !searched.add(new TopicPartition(topic, query.index()))) {
                 return failed(query, ErrorCode.INVALID_REQUEST);
             }
             PartitionLog.OffsetAndTime found = log.findByTime(query.timestamp());

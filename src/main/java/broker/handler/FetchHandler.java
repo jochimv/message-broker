@@ -102,8 +102,8 @@ public final class FetchHandler {
                 // The first batch is sent even if it is over the limit. Otherwise a client could never get past it.
                 byte[] records = readWithinMemory(log, fetch.offset(), limit);
                 total += records.length;
-                List<Aborted> aborted = onlyCommitted && records.length > 0
-                        ? log.abortedTransactions(fetch.offset()).stream()
+                List<Aborted> aborted = onlyCommitted
+                        ? log.abortedTransactions(fetch.offset(), records).stream()
                                 .map(transaction -> new Aborted(transaction.producerId(), transaction.firstOffset()))
                                 .toList()
                         : List.of();

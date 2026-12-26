@@ -385,11 +385,20 @@ public final class PartitionLog implements AutoCloseable {
     }
 
     /**
-     * Returns what readers of committed messages have to ignore from the offset on. Call this after reading the
-     * messages. It can include later transactions, which does no harm.
+     * Returns what readers of committed messages have to ignore in these messages.
+     *
+     * @param offset the offset that was asked for
+     * @param batches the result of {@link #read}
      */
-    public List<AbortedTransaction> abortedTransactions(long offset) {
-        return transactions.abortedAfter(offset);
+    public List<AbortedTransaction> abortedTransactions(long offset, byte[] batches) {
+        ByteBuffer data = ByteBuffer.wrap(batches);
+        long end = offset;
+        for (int at = 0; at < batches.length; ) {
+            RecordBatch batch = RecordBatch.readHeader(data, at);
+            end = batch.nextOffset();
+            at += (int) batch.totalBytes();
+        }
+        return transactions.abortedBetween(offset, end);
     }
 
     /** The producer of a transactional batch. */
