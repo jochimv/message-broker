@@ -1,6 +1,7 @@
 package broker.group;
 
 import broker.util.Background;
+import broker.util.LogText;
 import java.io.IOException;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
@@ -47,12 +48,13 @@ public final class OffsetExpiry {
             groups.use(id, group -> group.ifEmpty(() -> {
                 if (offsets.isUnusedFor(id, maxAgeNanos, nowNanos)) { // still, now that nobody can commit
                     offsets.deleteGroup(id);
-                    LOG.log(Level.INFO, "Forgot the offsets of group {0}, which was not used for a long time", id);
+                    LOG.log(Level.INFO, "Forgot the offsets of group {0}, which was not used for a long time",
+                            LogText.of(id));
                 }
             }));
         } catch (IOException e) {
             if (!offsets.isClosed()) {
-                LOG.log(Level.ERROR, "Cannot forget the offsets of group " + id, e);
+                LOG.log(Level.ERROR, "Cannot forget the offsets of group " + LogText.of(id), e);
             }
         }
     }

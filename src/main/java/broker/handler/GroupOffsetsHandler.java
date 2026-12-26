@@ -14,6 +14,7 @@ import broker.protocol.OffsetFetchResponse;
 import broker.protocol.OffsetFetchResponse.PartitionResult;
 import broker.topic.Topic;
 import broker.topic.TopicRegistry;
+import broker.util.LogText;
 import java.io.IOException;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
@@ -73,7 +74,7 @@ public final class GroupOffsetsHandler {
             return groups.use(request.groupId(), group -> group.commit(request.generation(), request.memberId(),
                     request.instanceId(), () -> commit(topics, offsets, request.groupId(), valid)));
         } catch (IOException e) {
-            LOG.log(Level.ERROR, "Cannot store the offsets of group " + request.groupId(), e);
+            LOG.log(Level.ERROR, "Cannot store the offsets of group " + LogText.of(request.groupId()), e);
             return ErrorCode.STORAGE_ERROR;
         }
     }

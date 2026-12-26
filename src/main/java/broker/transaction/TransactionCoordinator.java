@@ -8,6 +8,7 @@ import broker.log.ProducerIds;
 import broker.protocol.ErrorCode;
 import broker.transaction.TransactionState.Phase;
 import broker.util.Background;
+import broker.util.LogText;
 import java.io.IOException;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
@@ -283,7 +284,7 @@ public final class TransactionCoordinator implements AutoCloseable {
     }
 
     private static ErrorCode tryAgain(Entry entry, IOException e) {
-        LOG.log(Level.ERROR, "Cannot continue the transaction of " + entry.transactionalId, e);
+        LOG.log(Level.ERROR, "Cannot continue the transaction of " + LogText.of(entry.transactionalId), e);
         if (entry.state != null && entry.state.isDecided()) { // an ongoing one keeps its own time limit
             entry.deadline = System.nanoTime() + RETRY_NANOS;
         }
@@ -345,7 +346,7 @@ public final class TransactionCoordinator implements AutoCloseable {
                 }
                 if (entry.state.phase() == Phase.ONGOING) {
                     LOG.log(Level.WARNING, "Aborting the transaction of {0}, because it took too long",
-                            entry.transactionalId);
+                            LogText.of(entry.transactionalId));
                     abortAndLockOut(entry);
                 } else if (entry.state.isDecided()) {
                     finish(entry);
