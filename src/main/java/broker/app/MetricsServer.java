@@ -16,11 +16,25 @@ final class MetricsServer implements AutoCloseable {
     private static final Logger LOG = System.getLogger(MetricsServer.class.getName());
     private static final String PATH = "/metrics";
 
+    static {
+        // Java's web server has no limits by default, so slow clients could keep connections forever. It reads these
+        // settings only once, before its first use.
+        setIfMissing("sun.net.httpserver.maxReqTime", "10"); // seconds
+        setIfMissing("sun.net.httpserver.maxRspTime", "30");
+        setIfMissing("jdk.httpserver.maxConnections", "100");
+    }
+
     private final HttpServer server;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
     private MetricsServer(HttpServer server) {
         this.server = server;
+    }
+
+    private static void setIfMissing(String name, String value) {
+        if (System.getProperty(name) == null) {
+            System.setProperty(name, value);
+        }
     }
 
     static MetricsServer start(String host, int port, Supplier<String> page) throws IOException {
