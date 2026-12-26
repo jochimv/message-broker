@@ -132,7 +132,7 @@ public final class BrokerServer implements AutoCloseable {
         String peer = connection.peer();
         Tls tls = security.tls();
         Login login = security.users() == null ? Login.notNeeded()
-                : Login.required(security.users(), tls != null, peer);
+                : Login.required(security.users(), security.permissions(), tls != null, peer);
         if (tls != null || !login.isComplete()) {
             connection.closeAfter(limits.loginMillis(), "it did not log in or agree on encryption in time");
         }

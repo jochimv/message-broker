@@ -99,7 +99,7 @@ class ConnectionLimitsTest {
     private Security users() throws IOException {
         Path file = dir.resolve("users");
         Users.save(file, "ann", "secret");
-        return new Security(null, Users.load(file));
+        return new Security(null, Users.load(file), null);
     }
 
     private void start(Security security, int idleMillis) throws IOException {

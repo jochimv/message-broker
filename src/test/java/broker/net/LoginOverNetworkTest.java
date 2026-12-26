@@ -51,7 +51,7 @@ class LoginOverNetworkTest {
         Users.save(file, "ann", "right");
         stores = Stores.open(dir.resolve("data"), LogSettings.flushAlways(1_000_000), 60_000);
         server = BrokerServer.bind("127.0.0.1", 0, new ConnectionLimits(1_000_000, 10, 10_000),
-                new Security(null, Users.load(file)));
+                new Security(null, Users.load(file), null));
         router = new RequestRouter(new BrokerIdentity(0, "localhost", server.port()), stores, Retention.FOREVER);
         server.start(router);
     }
@@ -106,7 +106,7 @@ class LoginOverNetworkTest {
 
     @Test
     void correctPasswordOpensTheRest() throws Exception {
-        var login = Login.required(Users.load(dir.resolve("users")), true, "test");
+        var login = Login.required(Users.load(dir.resolve("users")), null, true, "test");
         assertEquals(hex("00000007 0000" + BOTH), route(PLAIN, login));
         assertEquals(hex("00000007 0000 ffff 00000000 0000000000000000"), route(authenticate("\0ann\0right"), login));
         assertTrue(route(METADATA, login).length() > 20);
@@ -117,7 +117,7 @@ class LoginOverNetworkTest {
     void removedUserCannotContinue() throws Exception {
         Path file = dir.resolve("users");
         Users users = Users.load(file);
-        var login = Login.required(users, true, "test");
+        var login = Login.required(users, null, true, "test");
         route(PLAIN, login);
         route(authenticate("\0ann\0right"), login);
         Files.writeString(file, "");

@@ -64,7 +64,8 @@ public final class GroupAdminHandler {
         return new DescribeGroupsResponse(request.groups().stream().distinct().map(id -> {
             Group.Description group = describe(id);
             boolean exists = !group.members().isEmpty() || !offsets.findAll(id).isEmpty();
-            return new DescribedGroup(id, exists ? group.state() : NOT_FOUND, group.protocolType(), group.protocol(),
+            return new DescribedGroup(ErrorCode.NONE, id, exists ? group.state() : NOT_FOUND, group.protocolType(),
+                    group.protocol(),
                     group.members().stream()
                             .map(member -> new Member(member.id(), member.instanceId(), member.clientId(),
                                     member.metadata(), member.assignment()))

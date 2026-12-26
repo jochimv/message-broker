@@ -5,8 +5,8 @@ import java.util.List;
 public record DescribeGroupsResponse(List<DescribedGroup> groups) {
     private static final int NO_PERMISSIONS = Integer.MIN_VALUE;
 
-    public record DescribedGroup(String id, String state, String protocolType, String protocol,
-            List<Member> members) {
+    public record DescribedGroup(ErrorCode error, String id, String state, String protocolType,
+            String protocol, List<Member> members) {
     }
 
     public record Member(String id, String instanceId, String clientId, byte[] metadata, byte[] assignment) {
@@ -18,7 +18,7 @@ public record DescribeGroupsResponse(List<DescribedGroup> groups) {
         }
         out.writeInt32(groups.size());
         for (DescribedGroup group : groups) {
-            out.writeInt16(ErrorCode.NONE.code());
+            out.writeInt16(group.error().code());
             out.writeString(group.id());
             out.writeString(group.state());
             out.writeString(group.protocolType());

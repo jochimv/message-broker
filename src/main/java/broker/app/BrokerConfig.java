@@ -19,13 +19,14 @@ import java.util.Set;
  * @param transactionalIdExpirationMillis how long to remember a transactional ID that is not used
  * @param tlsKeyStore the key for encrypted connections, or null to accept only connections without encryption
  * @param usersFile who may connect, or null for everybody
+ * @param permissionsFile what each user may do, or null for everything
  * @param metricsPort {@link #NO_METRICS} if they are off
  * @param offsetsRetentionMillis how long to keep committed offsets of groups that are not used
  */
 public record BrokerConfig(String listenHost, int listenPort, String advertisedHost, int advertisedPort,
         Path dataDir, LogSettings logSettings, Retention retention, int retentionCheckMillis,
         int transactionalIdExpirationMillis, ConnectionLimits connectionLimits, KeyStoreFile tlsKeyStore,
-        Path usersFile, String metricsHost, int metricsPort, long offsetsRetentionMillis) {
+        Path usersFile, Path permissionsFile, String metricsHost, int metricsPort, long offsetsRetentionMillis) {
     static final int NO_METRICS = -1;
 
     public record KeyStoreFile(Path file, String password) {
@@ -55,13 +56,14 @@ public record BrokerConfig(String listenHost, int listenPort, String advertisedH
     private static final String TLS_KEY_STORE = "tls.keystore";
     private static final String TLS_PASSWORD = "tls.keystore.password";
     private static final String USERS_FILE = "users.file";
+    private static final String PERMISSIONS_FILE = "permissions.file";
     private static final String OFFSETS_RETENTION = "offsets.retention.ms";
     private static final String METRICS_HOST = "metrics.host";
     private static final String METRICS_PORT = "metrics.port";
     private static final Set<String> NAMES = Set.of(LISTEN_HOST, LISTEN_PORT, ADVERTISED_HOST, ADVERTISED_PORT,
             DATA_DIR, MAX_SEGMENT_BYTES, FLUSH, FLUSH_INTERVAL, RETENTION_AGE, RETENTION_BYTES, RETENTION_CHECK,
             MAX_LOGIN, MAX_REQUEST_BYTES, MAX_CONNECTIONS, MAX_IDLE, TRANSACTIONAL_ID_EXPIRATION, TLS_KEY_STORE,
-            TLS_PASSWORD, USERS_FILE, METRICS_HOST, METRICS_PORT, OFFSETS_RETENTION);
+            TLS_PASSWORD, USERS_FILE, PERMISSIONS_FILE, METRICS_HOST, METRICS_PORT, OFFSETS_RETENTION);
     private static final String CONFIG_ARGUMENT = "config";
 
     /** @throws IllegalArgumentException if a setting is unknown or has an invalid value */
@@ -95,6 +97,10 @@ public record BrokerConfig(String listenHost, int listenPort, String advertisedH
             throw new IllegalArgumentException("Clients cannot connect to " + advertisedHost + ", so set "
                     + ADVERTISED_HOST + " to a name or address they can reach");
         }
+        if (settings.containsKey(PERMISSIONS_FILE) && !settings.containsKey(USERS_FILE)) {
+            throw new IllegalArgumentException(PERMISSIONS_FILE + " needs " + USERS_FILE
+                    + ", because otherwise nobody knows who a client is");
+        }
         return new BrokerConfig(
                 listenHost,
                 intSetting(settings, LISTEN_PORT, 9092, 0, 65_535),
@@ -114,6 +120,7 @@ public record BrokerConfig(String listenHost, int listenPort, String advertisedH
                         intSetting(settings, MAX_LOGIN, ConnectionLimits.DEFAULT_LOGIN_MILLIS, 1, Integer.MAX_VALUE)),
                 keyStoreSetting(settings),
                 settings.containsKey(USERS_FILE) ? Path.of(settings.getProperty(USERS_FILE)) : null,
+                settings.containsKey(PERMISSIONS_FILE) ? Path.of(settings.getProperty(PERMISSIONS_FILE)) : null,
                 settings.getProperty(METRICS_HOST, "127.0.0.1"),
                 settings.containsKey(METRICS_PORT) ? intSetting(settings, METRICS_PORT, 0, 0, 65_535) : NO_METRICS,
                 limitSetting(settings, OFFSETS_RETENTION));

@@ -1,6 +1,7 @@
 package broker.app;
 
 import broker.app.BrokerConfig.KeyStoreFile;
+import broker.auth.Permissions;
 import broker.auth.Users;
 import broker.handler.BrokerIdentity;
 import broker.handler.Stores;
@@ -34,6 +35,7 @@ public final class Broker implements AutoCloseable {
         KeyStoreFile keys = config.tlsKeyStore();
         Tls tls = keys == null ? null : Tls.load(keys.file(), keys.password());
         Users users = config.usersFile() == null ? null : Users.load(config.usersFile());
+        Permissions permissions = config.permissionsFile() == null ? null : Permissions.load(config.permissionsFile());
         DirectoryLock lock = DirectoryLock.acquire(config.dataDir());
         Stores stores = null;
         BrokerServer server = null;
@@ -42,7 +44,7 @@ public final class Broker implements AutoCloseable {
             stores.logs().deleteOldMessagesRegularly(config.retention(), config.retentionCheckMillis());
             // Bound before the rest, because the advertised port may be the one chosen by the system.
             server = BrokerServer.bind(config.listenHost(), config.listenPort(),
-                    config.connectionLimits(), new Security(tls, users));
+                    config.connectionLimits(), new Security(tls, users, permissions));
             int advertisedPort = config.advertisedPort() == 0 ? server.port() : config.advertisedPort();
             BrokerIdentity identity = new BrokerIdentity(BROKER_ID, config.advertisedHost(), advertisedPort);
             RequestRouter router = new RequestRouter(identity, stores, config.retention(),
@@ -52,6 +54,9 @@ public final class Broker implements AutoCloseable {
             Broker broker = new Broker(lock, stores, server, metrics);
             if (users != null) {
                 Background.repeat("users", USERS_CHECK_MILLIS, () -> broker.closed, users::refresh);
+            }
+            if (permissions != null) {
+                Background.repeat("permissions", USERS_CHECK_MILLIS, () -> broker.closed, permissions::refresh);
             }
             return broker;
         } catch (IOException | RuntimeException e) {

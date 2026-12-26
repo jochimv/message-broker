@@ -47,7 +47,7 @@ class TlsTest {
 
     private void startServer(int idleMillis) throws Exception {
         server = BrokerServer.bind("127.0.0.1", 0, new ConnectionLimits(1000, 10, idleMillis),
-                new Security(Tls.load(keyStore, TestKeys.PASSWORD), null));
+                new Security(Tls.load(keyStore, TestKeys.PASSWORD), null, null));
         server.start(new RequestRouter(new BrokerIdentity(0, "localhost", server.port()), stores, Retention.FOREVER));
     }
 

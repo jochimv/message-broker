@@ -15,6 +15,7 @@ import broker.handler.FetchHandler;
 import broker.handler.GroupAdminHandler;
 import broker.handler.GroupHandler;
 import broker.handler.GroupOffsetsHandler;
+import broker.handler.Guard;
 import broker.handler.InitProducerIdHandler;
 import broker.handler.ListOffsetsHandler;
 import broker.handler.Login;
@@ -155,11 +156,12 @@ public final class RequestRouter {
         }
 
         String clientId = RequestHeader.readClientId(in, api.isFlexible(version));
+        Guard guard = new Guard(login.access());
         switch (api) {
             case PRODUCE -> {
                 ProduceRequest request = ProduceRequest.read(in);
                 in.expectEnd();
-                ProduceResponse response = produceHandler.handle(request);
+                ProduceResponse response = guard.produce(request, produceHandler::handle);
                 if (request.acks() == 0) {
                     return null;
                 }
@@ -168,87 +170,87 @@ public final class RequestRouter {
             case FETCH -> {
                 FetchRequest request = FetchRequest.read(in, version);
                 in.expectEnd();
-                fetchHandler.handle(request, memory).write(out, version);
+                guard.fetch(request, allowed -> fetchHandler.handle(allowed, memory)).write(out, version);
             }
             case LIST_OFFSETS -> {
                 ListOffsetsRequest request = ListOffsetsRequest.read(in, version);
                 in.expectEnd();
-                listOffsetsHandler.handle(request).write(out, version);
+                guard.listOffsets(request, listOffsetsHandler::handle).write(out, version);
             }
             case METADATA -> {
                 MetadataRequest request = MetadataRequest.read(in, version);
                 in.expectEnd();
-                metadataHandler.handle(request).write(out, version);
+                guard.metadata(request, metadataHandler::handle).write(out, version);
             }
             case OFFSET_COMMIT -> {
                 OffsetCommitRequest request = OffsetCommitRequest.read(in, version);
                 in.expectEnd();
-                groupOffsetsHandler.commit(request).write(out, version);
+                guard.commitOffsets(request, groupOffsetsHandler::commit).write(out, version);
             }
             case OFFSET_FETCH -> {
                 OffsetFetchRequest request = OffsetFetchRequest.read(in, version);
                 in.expectEnd();
-                groupOffsetsHandler.fetch(request).write(out, version);
+                guard.fetchOffsets(request, groupOffsetsHandler::fetch).write(out, version);
             }
             case FIND_COORDINATOR -> {
                 FindCoordinatorRequest request = FindCoordinatorRequest.read(in, version);
                 in.expectEnd();
-                groupHandler.findCoordinator(request).write(out, version);
+                guard.findCoordinator(request, groupHandler::findCoordinator).write(out, version);
             }
             case JOIN_GROUP -> {
                 JoinGroupRequest request = JoinGroupRequest.read(in, version);
                 in.expectEnd();
                 // From version 4 on, clients know that a new member has to join twice.
-                groupHandler.join(request, clientId, version >= 4).write(out, version);
+                guard.joinGroup(request, allowed -> groupHandler.join(allowed, clientId, version >= 4)).write(out, version);
             }
             case HEARTBEAT -> {
                 HeartbeatRequest request = HeartbeatRequest.read(in, version);
                 in.expectEnd();
-                groupHandler.heartbeat(request).write(out, version);
+                guard.heartbeat(request, groupHandler::heartbeat).write(out, version);
             }
             case LEAVE_GROUP -> {
                 LeaveGroupRequest request = LeaveGroupRequest.read(in, version);
                 in.expectEnd();
-                groupHandler.leave(request).write(out, version);
+                guard.leaveGroup(request, groupHandler::leave).write(out, version);
             }
             case SYNC_GROUP -> {
                 SyncGroupRequest request = SyncGroupRequest.read(in, version);
                 in.expectEnd();
-                groupHandler.sync(request).write(out, version);
+                guard.syncGroup(request, groupHandler::sync).write(out, version);
             }
             case DESCRIBE_GROUPS -> {
                 DescribeGroupsRequest request = DescribeGroupsRequest.read(in, version);
                 in.expectEnd();
-                groupAdminHandler.describe(request).write(out, version);
+                guard.describeGroups(request, groupAdminHandler::describe).write(out, version);
             }
             case LIST_GROUPS -> {
                 in.expectEnd(); // the request has no fields
-                groupAdminHandler.list().write(out, version);
+                guard.listGroups(groupAdminHandler::list).write(out, version);
             }
             case CREATE_TOPICS -> {
                 CreateTopicsRequest request = CreateTopicsRequest.read(in);
                 in.expectEnd();
-                createTopicsHandler.handle(request).write(out);
+                guard.createTopics(request, createTopicsHandler::handle).write(out);
             }
             case DELETE_TOPICS -> {
                 DeleteTopicsRequest request = DeleteTopicsRequest.read(in);
                 in.expectEnd();
-                deleteTopicsHandler.handle(request).write(out);
+                guard.deleteTopics(request, deleteTopicsHandler::handle).write(out);
             }
             case ADD_PARTITIONS_TO_TXN -> {
                 AddPartitionsToTxnRequest request = AddPartitionsToTxnRequest.read(in);
                 in.expectEnd();
-                transactionHandler.addPartitions(request).write(out, false);
+                guard.addPartitions(request, transactionHandler::addPartitions).write(out, false);
             }
             case ADD_OFFSETS_TO_TXN -> {
                 AddOffsetsToTxnRequest request = AddOffsetsToTxnRequest.read(in);
                 in.expectEnd();
-                transactionHandler.addOffsets(request).write(out, WITH_THROTTLE_TIME);
+                guard.addOffsets(request, transactionHandler::addOffsets).write(out, WITH_THROTTLE_TIME);
             }
             case END_TXN -> {
                 EndTxnRequest request = EndTxnRequest.read(in);
                 in.expectEnd();
-                transactionHandler.end(request).write(out, WITH_THROTTLE_TIME);
+                guard.endTransaction(request, transactionHandler::end).write(out, WITH_THROTTLE_TIME);
             }
             case TXN_OFFSET_COMMIT -> {
                 TxnOffsetCommitRequest request = TxnOffsetCommitRequest.read(in, version);
@@ -257,22 +259,22 @@ public final class RequestRouter {
                 if (flexible) {
                     out.writeEmptyTaggedFields(); // the end of the response header
                 }
-                transactionHandler.commitOffsets(request).write(out, flexible);
+                guard.commitTransactionOffsets(request, transactionHandler::commitOffsets).write(out, flexible);
             }
             case DESCRIBE_CONFIGS -> {
                 DescribeConfigsRequest request = DescribeConfigsRequest.read(in, version);
                 in.expectEnd();
-                configsHandler.describe(request).write(out, version);
+                guard.describeConfigs(request, configsHandler::describe).write(out, version);
             }
             case INCREMENTAL_ALTER_CONFIGS -> {
                 AlterConfigsRequest request = AlterConfigsRequest.read(in);
                 in.expectEnd();
-                configsHandler.alter(request).write(out);
+                guard.alterConfigs(request, configsHandler::alter).write(out);
             }
             case DELETE_RECORDS -> {
                 DeleteRecordsRequest request = DeleteRecordsRequest.read(in);
                 in.expectEnd();
-                deleteRecordsHandler.handle(request).write(out);
+                guard.deleteRecords(request, deleteRecordsHandler::handle).write(out);
             }
             case SASL_HANDSHAKE -> {
                 SaslHandshakeRequest request = SaslHandshakeRequest.read(in);
@@ -287,34 +289,34 @@ public final class RequestRouter {
             case CREATE_PARTITIONS -> {
                 CreatePartitionsRequest request = CreatePartitionsRequest.read(in);
                 in.expectEnd();
-                createPartitionsHandler.handle(request).write(out);
+                guard.createPartitions(request, createPartitionsHandler::handle).write(out);
             }
             case INIT_PRODUCER_ID -> {
                 InitProducerIdRequest request = InitProducerIdRequest.read(in);
                 in.expectEnd();
-                initProducerIdHandler.handle(request).write(out);
+                guard.initProducerId(request, initProducerIdHandler::handle).write(out);
             }
             case DELETE_GROUPS -> {
                 DeleteGroupsRequest request = DeleteGroupsRequest.read(in);
                 in.expectEnd();
-                groupAdminHandler.delete(request).write(out);
+                guard.deleteGroups(request, groupAdminHandler::delete).write(out);
             }
             case OFFSET_DELETE -> {
                 OffsetDeleteRequest request = OffsetDeleteRequest.read(in);
                 in.expectEnd();
-                groupAdminHandler.deleteOffsets(request).write(out);
+                guard.deleteOffsets(request, groupAdminHandler::deleteOffsets).write(out);
             }
             case DESCRIBE_TRANSACTIONS -> {
                 DescribeTransactionsRequest request = DescribeTransactionsRequest.read(in);
                 in.expectEnd();
                 out.writeEmptyTaggedFields(); // of the response header
-                transactionAdminHandler.describe(request).write(out);
+                guard.describeTransactions(request, transactionAdminHandler::describe).write(out);
             }
             case LIST_TRANSACTIONS -> {
                 ListTransactionsRequest request = ListTransactionsRequest.read(in, version);
                 in.expectEnd();
                 out.writeEmptyTaggedFields(); // of the response header
-                transactionAdminHandler.list(request).write(out);
+                guard.listTransactions(() -> transactionAdminHandler.list(request)).write(out);
             }
             case API_VERSIONS -> {
                 ApiVersionsRequest request = ApiVersionsRequest.read(in, version);

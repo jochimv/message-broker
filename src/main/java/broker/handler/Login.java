@@ -1,7 +1,9 @@
 package broker.handler;
 
+import broker.auth.Access;
 import broker.auth.Exchange;
 import broker.auth.LoginFailedException;
+import broker.auth.Permissions;
 import broker.auth.PlainExchange;
 import broker.auth.ScramExchange;
 import broker.auth.Users;
@@ -25,32 +27,43 @@ public final class Login {
     private static final long FAILURE_MILLIS = 500;
 
     private final Users users; // null if everybody may connect
+    private final Permissions permissions; // null if everybody may do everything
     private final boolean encrypted;
     private final String peer;
     private Exchange exchange;
     private boolean failed;
 
-    private Login(Users users, boolean encrypted, String peer) {
+    private Login(Users users, Permissions permissions, boolean encrypted, String peer) {
         this.users = users;
+        this.permissions = permissions;
         this.encrypted = encrypted;
         this.peer = peer;
     }
 
     public static Login notNeeded() {
-        return new Login(null, false, "");
+        return new Login(null, null, false, "");
     }
 
     /**
+     * @param permissions what each user may do, or null if that is everything
      * @param encrypted whether nobody else can read what the client sends
      * @param peer the address of the client, for the log
      */
-    public static Login required(Users users, boolean encrypted, String peer) {
-        return new Login(users, encrypted, peer);
+    public static Login required(Users users, Permissions permissions, boolean encrypted, String peer) {
+        return new Login(users, permissions, encrypted, peer);
     }
 
     /** The user may have been removed since the login. */
     public boolean allows(ApiKey api) {
         return users == null || ALWAYS_ALLOWED.contains(api) || exchange != null && exchange.isValid();
+    }
+
+    /** What the user may do now. The permissions may have changed since the login. */
+    public Access access() {
+        if (permissions == null) {
+            return Access.ALL;
+        }
+        return isComplete() ? permissions.of(exchange.user()) : Access.NONE;
     }
 
     public boolean isComplete() {

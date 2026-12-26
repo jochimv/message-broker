@@ -63,7 +63,7 @@ class GroupCodecTest {
     @Test
     void describeGroups() {
         DescribeGroupsResponse response = new DescribeGroupsResponse(List.of(new DescribeGroupsResponse.DescribedGroup(
-                "g", "S", "c", "r", List.of(new DescribeGroupsResponse.Member("m", "f", "i", new byte[] {1}, new byte[] {2, 3})))));
+                ErrorCode.NONE, "g", "S", "c", "r", List.of(new DescribeGroupsResponse.Member("m", "f", "i", new byte[] {1}, new byte[] {2, 3})))));
         for (short version = 0; version <= 4; version++) {
             short v = version;
             assertEquals(new DescribeGroupsRequest(List.of("g")), read("00000001 " + GROUP + (v >= 3 ? "01" : ""),

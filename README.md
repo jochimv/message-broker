@@ -14,7 +14,7 @@ It is a learning project, written from the public protocol documentation. It is 
   Members with a fixed name (`group.instance.id`) can restart without disturbing the others
 - Supports transactions: messages in several partitions, and the position of a reader, count together or not at all
 - Deletes old messages by age or size, or keeps only the latest message of each key
-- Can require encryption and passwords, and shows numbers about itself on a web page
+- Can require encryption and passwords, limits what each user may do, and shows numbers about itself on a web page
 - Accepts messages without compression and with gzip, snappy, lz4 or zstd
 - Keeps every confirmed message when the process is killed, and removes half-written ones at the next start
 
@@ -72,6 +72,7 @@ the file.
 | `tls.keystore` | no encryption | PKCS #12 file with the private key and certificate of the broker. All clients then have to use TLS |
 | `tls.keystore.password` | | Its password. Put this in the settings file, because other users of the machine can see arguments |
 | `users.file` | everybody | Only users in this file may connect, see below |
+| `permissions.file` | everything | What each user may do, see below |
 | `metrics.port` | off | Serve numbers about the broker at `http://<metrics.host>:<metrics.port>/metrics`; 0 picks a free port |
 | `metrics.host` | `127.0.0.1` | Address for that. It has no encryption and no login, and shows the names of topics and groups |
 | `request.max.bytes` | `104857600` | Larger requests close the connection. Without messages, they can have at most a hundredth of Java's memory (`-Xmx`), or 1 MB if that is more |
@@ -112,8 +113,30 @@ java -jar target/broker.jar add-user users.txt ann
 ```
 
 With `users.file=users.txt`, clients have to log in with `SCRAM-SHA-256`, or with `PLAIN` if the connection is
-encrypted. Every user may do everything. The broker notices changes in the file within a second. To remove a user,
-delete the line. That also ends the connections of this user, and so does a new password.
+encrypted. The broker notices changes in the file within a second. To remove a user, delete the line. That also ends
+the connections of this user, and so does a new password.
+
+### Permissions
+
+Every user may do everything, unless there is a `permissions.file`. It has one line for each user, and somebody who is
+not in it may do nothing:
+
+```
+root: admin
+shop: write orders, transaction shop-*
+office: read orders, read logs-*, group office
+```
+
+| Right | Allows |
+|---|---|
+| `read <topic>` | Read messages, and find offsets |
+| `write <topic>` | Write messages |
+| `group <name>` | Take part in this consumer group, commit offsets for topics that the user may read, and see its members |
+| `transaction <id>` | Write transactions with this `transactional.id` |
+| `admin` | Everything, for example create, change and delete topics, or delete groups and messages |
+
+A `*` at the end of a name stands for any text. Users only see topics that they may read or write. The broker notices
+changes in this file too. If the new content has a mistake, the log says so and the old permissions stay.
 
 ### Metrics
 
@@ -200,6 +223,7 @@ python src/test/python/memory.py               # many large messages, and client
 python src/test/python/transactions.py         # copies messages exactly once, and kills the broker meanwhile
 python src/test/python/tls.py                  # encrypted connections
 python src/test/python/login.py                # users and passwords
+python src/test/python/permissions.py          # what users may do
 python src/test/python/metrics.py              # numbers about the broker
 python src/test/python/crash.py 200            # kills the broker 200 times and checks the data
 ```
@@ -211,7 +235,7 @@ python src/test/python/crash.py 200            # kills the broker 200 times and 
 | Package | Responsibility |
 |---|---|
 | `broker.app` | Settings, startup and the metrics page |
-| `broker.auth` | Users and how they prove who they are |
+| `broker.auth` | Users, how they prove who they are, and what they may do |
 | `broker.net` | Connections, one virtual thread each, and splitting them into requests |
 | `broker.protocol` | Reading requests and writing responses, for each version |
 | `broker.handler` | What each request does |
