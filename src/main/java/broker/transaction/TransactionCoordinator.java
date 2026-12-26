@@ -7,6 +7,7 @@ import broker.log.JournalWriter;
 import broker.log.ProducerIds;
 import broker.protocol.ErrorCode;
 import broker.transaction.TransactionState.Phase;
+import broker.util.Background;
 import java.io.IOException;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
@@ -107,7 +108,8 @@ public final class TransactionCoordinator implements AutoCloseable {
         }
         journal.replace(coordinator.currentEntries());
         coordinator.checkDeadlines(now);
-        Thread.ofPlatform().daemon().name("transactions").start(coordinator::checkRegularly);
+        Background.repeat("transactions", CHECK_MILLIS, () -> coordinator.closed,
+                () -> coordinator.checkDeadlines(System.nanoTime()));
         return coordinator;
     }
 
@@ -328,17 +330,6 @@ public final class TransactionCoordinator implements AutoCloseable {
                 .filter(entry -> entry.state != null)
                 .map(entry -> entry.state.encode(entry.transactionalId))
                 .toList();
-    }
-
-    private void checkRegularly() {
-        try {
-            while (!closed) {
-                Thread.sleep(CHECK_MILLIS);
-                checkDeadlines(System.nanoTime());
-            }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
     }
 
     /**

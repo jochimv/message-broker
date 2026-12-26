@@ -74,7 +74,7 @@ the file.
 | `users.file` | everybody | Only users in this file may connect, see below |
 | `metrics.port` | off | Serve numbers about the broker at `http://<metrics.host>:<metrics.port>/metrics`; 0 picks a free port |
 | `metrics.host` | `127.0.0.1` | Address for that. It has no encryption and no login, and shows the names of topics and groups |
-| `request.max.bytes` | `104857600` | Larger requests close the connection |
+| `request.max.bytes` | `104857600` | Larger requests close the connection. Without messages, they can have at most a hundredth of Java's memory (`-Xmx`), or 1 MB if that is more |
 | `connections.max` | `10000` | Further clients are turned away |
 | `connections.max.idle.ms` | `600000` | Close a connection when its client sends nothing, or does not read its answers, for this long |
 | `connections.max.login.ms` | `15000` | Close a connection when its client takes longer than this to log in or to agree on encryption |

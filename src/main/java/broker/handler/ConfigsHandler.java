@@ -34,7 +34,7 @@ public final class ConfigsHandler {
     }
 
     public DescribeConfigsResponse describe(DescribeConfigsRequest request) {
-        return new DescribeConfigsResponse(request.queries().stream().map(this::describe).toList());
+        return new DescribeConfigsResponse(request.queries().stream().distinct().map(this::describe).toList());
     }
 
     private DescribeConfigsResponse.Result describe(Query query) {

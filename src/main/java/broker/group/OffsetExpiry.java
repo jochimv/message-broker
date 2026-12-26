@@ -1,5 +1,6 @@
 package broker.group;
 
+import broker.util.Background;
 import java.io.IOException;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
@@ -25,16 +26,8 @@ public final class OffsetExpiry {
 
     /** Works in the background until the offsets are closed. */
     public void start() {
-        Thread.ofPlatform().daemon().name("offset-expiry").start(() -> {
-            try {
-                while (!offsets.isClosed()) {
-                    Thread.sleep(Math.clamp(maxAgeMillis / 10, 1, MAX_CHECK_MILLIS));
-                    check(System.nanoTime());
-                }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        });
+        Background.repeat("offset-expiry", Math.clamp(maxAgeMillis / 10, 1, MAX_CHECK_MILLIS), offsets::isClosed,
+                () -> check(System.nanoTime()));
     }
 
     void check(long nowNanos) {

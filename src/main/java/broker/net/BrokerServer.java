@@ -5,6 +5,7 @@ import broker.handler.ResponseMemory;
 import broker.protocol.ApiKey;
 import broker.protocol.ByteWriter;
 import broker.protocol.ProtocolException;
+import broker.util.Background;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.DataOutputStream;
@@ -71,8 +72,12 @@ public final class BrokerServer implements AutoCloseable {
     /** Starts answering requests. */
     public void start(RequestRouter router) {
         // A platform thread, because virtual threads alone would not keep the process running.
-        Thread.ofPlatform().name("acceptor").start(() -> acceptLoop(router));
-        Thread.ofPlatform().daemon().name("connection-limits").start(this::closeOverdue);
+        Thread.ofPlatform().name("acceptor").start(() -> {
+            while (!listener.isClosed()) {
+                Background.survive("acceptor", () -> accept(router));
+            }
+        });
+        Background.repeat("connection-limits", CHECK_MILLIS, listener::isClosed, this::closeOverdue);
     }
 
     public int port() {
@@ -95,33 +100,28 @@ public final class BrokerServer implements AutoCloseable {
     }
 
     private void closeOverdue() {
-        while (!listener.isClosed()) {
-            long now = System.nanoTime();
-            connections.forEach(connection -> connection.closeIfOverdue(now));
-            pause(CHECK_MILLIS);
-        }
+        long now = System.nanoTime();
+        connections.forEach(connection -> connection.closeIfOverdue(now));
     }
 
-    private void acceptLoop(RequestRouter router) {
-        while (!listener.isClosed()) {
-            try {
-                Connection connection = new Connection(listener.accept());
-                if (connections.size() >= limits.maxConnections()) {
-                    LOG.log(Level.WARNING, "Refusing {0}: there are already {1} connections",
-                            connection.peer(), String.valueOf(limits.maxConnections()));
-                    connection.close();
-                    continue;
-                }
-                connections.add(connection);
-                if (listener.isClosed()) { // close() may have missed this one
-                    connection.close();
-                }
-                Thread.ofVirtual().name("connection-" + connection.peer()).start(() -> serve(connection, router));
-            } catch (IOException e) {
-                if (!listener.isClosed()) {
-                    LOG.log(Level.ERROR, "Cannot accept a connection", e);
-                    pause(ACCEPT_RETRY_MILLIS);
-                }
+    private void accept(RequestRouter router) {
+        try {
+            Connection connection = new Connection(listener.accept());
+            if (connections.size() >= limits.maxConnections()) {
+                LOG.log(Level.WARNING, "Refusing {0}: there are already {1} connections", connection.peer(),
+                        String.valueOf(limits.maxConnections()));
+                connection.close();
+                return;
+            }
+            connections.add(connection);
+            if (listener.isClosed()) { // close() may have missed this one
+                connection.close();
+            }
+            Thread.ofVirtual().name("connection-" + connection.peer()).start(() -> serve(connection, router));
+        } catch (IOException e) {
+            if (!listener.isClosed()) {
+                LOG.log(Level.ERROR, "Cannot accept a connection", e);
+                pause(ACCEPT_RETRY_MILLIS);
             }
         }
     }
@@ -151,7 +151,7 @@ public final class BrokerServer implements AutoCloseable {
             LOG.log(Level.DEBUG, "Connection from {0} ended: {1}", peer, e.getMessage());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | OutOfMemoryError e) {
             LOG.log(Level.ERROR, "Closing connection from " + peer + " after an internal error", e);
         } finally {
             connections.remove(connection);
@@ -174,6 +174,11 @@ public final class BrokerServer implements AutoCloseable {
             if (length == -1) {
                 return;
             }
+            boolean hasMessages = frames.readApiKey(length) == ApiKey.PRODUCE.id();
+            if (!hasMessages && length > requestMemory.maxBytesWithoutMessages()) {
+                throw new ProtocolException("A request without messages has " + length + " bytes, but the limit is "
+                        + requestMemory.maxBytesWithoutMessages());
+            }
             if (login.isComplete()) {
                 connection.removeLimit(); // encryption works too, or the length would not have arrived
             }
@@ -181,7 +186,8 @@ public final class BrokerServer implements AutoCloseable {
                 ByteWriter response;
                 ApiKey api;
                 long start;
-                try (RequestMemory.Reservation reserved = requestMemory.reserve(length, MAX_MEMORY_WAIT_MILLIS)) {
+                try (RequestMemory.Reservation reserved = requestMemory.reserve(length, hasMessages,
+                        MAX_MEMORY_WAIT_MILLIS)) {
                     if (reserved == null) {
                         LOG.log(Level.WARNING, "Closing connection from {0}: no memory for a request of {1} bytes",
                                 connection.peer(), String.valueOf(length));

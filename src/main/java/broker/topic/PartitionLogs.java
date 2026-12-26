@@ -4,6 +4,7 @@ import broker.log.Disk;
 import broker.log.LogSettings;
 import broker.log.PartitionLog;
 import broker.log.Retention;
+import broker.util.Background;
 import java.io.IOException;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
@@ -115,25 +116,17 @@ public final class PartitionLogs implements AutoCloseable {
     }
 
     private void runRegularly(String name, long intervalMillis, BiConsumer<Key, PartitionLog> task) {
-        Thread.ofPlatform().daemon().name(name).start(() -> runUntilClosed(intervalMillis, task));
+        // One partition with a problem must not keep the others waiting.
+        Background.repeat(name, intervalMillis, this::isClosed, () -> open.forEach((key, log) ->
+                Background.survive(name + " of " + key.topic + "-" + key.partition, () -> task.accept(key, log))));
     }
 
-    private void runUntilClosed(long intervalMillis, BiConsumer<Key, PartitionLog> task) {
+    private boolean isClosed() {
+        openLock.lock();
         try {
-            while (true) {
-                Thread.sleep(intervalMillis);
-                openLock.lock();
-                try {
-                    if (closed) {
-                        return;
-                    }
-                } finally {
-                    openLock.unlock();
-                }
-                open.forEach(task);
-            }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+            return closed;
+        } finally {
+            openLock.unlock();
         }
     }
 

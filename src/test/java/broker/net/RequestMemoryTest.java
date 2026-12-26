@@ -1,5 +1,6 @@
 package broker.net;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -16,11 +17,11 @@ class RequestMemoryTest {
 
     @Test
     void largeRequestsWaitForEachOther() throws Exception {
-        Reservation first = memory.reserve(3 * MB, 0);
-        Reservation second = memory.reserve(2 * MB, 0);
+        Reservation first = memory.reserve(3 * MB, true, 0);
+        Reservation second = memory.reserve(2 * MB, true, 0);
         assertNotNull(first);
         assertNotNull(second);
-        assertNull(memory.reserve(MB, 50));
+        assertNull(memory.reserve(MB, true, 50));
 
         CompletableFuture<Reservation> waiting = CompletableFuture.supplyAsync(() -> reserve(MB));
         Thread.sleep(100);
@@ -31,24 +32,36 @@ class RequestMemoryTest {
 
     @Test
     void smallRequestsNeverWait() throws Exception {
-        assertNotNull(memory.reserve(5 * MB, 0));
+        assertNotNull(memory.reserve(5 * MB, true, 0));
         for (int i = 0; i < 10_000; i++) {
-            assertNotNull(memory.reserve(64 * 1024, 0));
+            assertNotNull(memory.reserve(64 * 1024, true, 0));
         }
     }
 
     @Test
     void aRequestLargerThanTheMemoryGetsAllOfIt() throws Exception {
-        try (Reservation all = memory.reserve(Integer.MAX_VALUE, 0)) {
+        try (Reservation all = memory.reserve(Integer.MAX_VALUE, true, 0)) {
             assertNotNull(all);
-            assertNull(memory.reserve(MB, 0));
+            assertNull(memory.reserve(MB, true, 0));
         }
-        assertNotNull(memory.reserve(5 * MB, 0));
+        assertNotNull(memory.reserve(5 * MB, true, 0));
+    }
+
+    @Test
+    void requestsWithoutMessagesNeedMoreMemory() throws Exception {
+        assertNotNull(memory.reserve(300 * 1024, false, 0)); // 9 of 10 MB
+        assertNull(memory.reserve(MB, true, 0));
+    }
+
+    @Test
+    void requestsWithoutMessagesAreLimited() {
+        assertEquals(MB, memory.maxBytesWithoutMessages()); // the minimum
+        assertEquals(100 * MB, new RequestMemory(3000L * MB).maxBytesWithoutMessages());
     }
 
     private Reservation reserve(int bytes) {
         try {
-            return memory.reserve(bytes, 30_000);
+            return memory.reserve(bytes, true, 30_000);
         } catch (InterruptedException e) {
             throw new IllegalStateException(e);
         }

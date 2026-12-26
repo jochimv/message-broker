@@ -10,6 +10,7 @@ import java.io.InputStream;
 final class FrameReader {
     private final DataInputStream in;
 
+    /** @param in must support {@link InputStream#mark} */
     FrameReader(InputStream in) {
         this.in = new DataInputStream(in);
     }
@@ -31,6 +32,17 @@ final class FrameReader {
             throw new ProtocolException("Frame length " + length + " is outside 0.." + maxFrameBytes);
         }
         return length;
+    }
+
+    /** Looks at the first two bytes of the frame, which say what type of request it is. Returns -1 without them. */
+    int readApiKey(int length) throws IOException {
+        if (length < Short.BYTES) {
+            return -1;
+        }
+        in.mark(Short.BYTES);
+        short key = in.readShort();
+        in.reset();
+        return key;
     }
 
     /** @throws EOFException if the stream ends first */

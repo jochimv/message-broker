@@ -44,6 +44,20 @@ def never_read(address):
     return connection
 
 
+def ask_about_many_topics(address):
+    """Asks for 20 million topics with empty names. In Java, that would take many times the 40 MB of the request."""
+    names = 20_000_000
+    body = struct.pack(">hhihi", 3, 1, 1, -1, names) + bytes(2 * names)  # Metadata version 1
+    with connect(address) as connection:
+        try:
+            connection.sendall(struct.pack(">i", len(body)) + body)
+            answer = connection.recv(1)
+        except ConnectionError:
+            return
+        if answer:
+            raise AssertionError("the request was not refused")
+
+
 def send(address, client):
     """Returns the messages by their first bytes, which are unique."""
     errors = []
@@ -91,6 +105,7 @@ def main():
         # Each client holds many messages, so only a few of them read at the same time.
         list(threads.map(lambda client: read(address, client, sent), range(4)))
 
+        list(threads.map(lambda _: ask_about_many_topics(address), range(3)))
         for connection in stuck:
             connection.close()
         problems = [line for line in broker.log if "OutOfMemory" in line or "internal error" in line]
