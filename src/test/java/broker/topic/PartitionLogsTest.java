@@ -121,6 +121,16 @@ class PartitionLogsTest {
     }
 
     @Test
+    void newPartitionWorksOnceTheProblemIsGone() throws Exception {
+        try (PartitionLogs logs = PartitionLogs.open(dir, topics, LogSettings.flushAlways(1_000_000))) {
+            Path inTheWay = Files.createFile(dir.resolve("a-0"));
+            assertThrows(IOException.class, () -> logs.find("a", 0));
+            Files.delete(inTheWay);
+            assertEquals(0, logs.find("a", 0).append(TestBatches.batch(1, new byte[0])));
+        }
+    }
+
+    @Test
     void oneDamagedPartitionDoesNotAffectTheOthers() throws Exception {
         Files.createDirectory(dir.resolve("a-0"));
         Files.write(dir.resolve("a-0").resolve("00000000000000000000.log"), new byte[100]);

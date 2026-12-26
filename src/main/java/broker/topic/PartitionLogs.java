@@ -217,14 +217,10 @@ public final class PartitionLogs implements AutoCloseable {
                 return log;
             }
             if (refused.containsKey(key)) {
-                throw new IOException(refused.get(key)); // remembered, so the file is not scanned again every time
+                throw new IOException(refused.get(key)); // damaged when the broker started
             }
-            try {
-                log = PartitionLog.open(directory(key), settings);
-            } catch (IOException e) {
-                refused.put(key, e.getMessage());
-                throw e;
-            }
+            // It is new, so an error is not about its data. It may be gone next time, like too many open files.
+            log = PartitionLog.open(directory(key), settings);
             open.put(key, log);
             return log;
         } finally {
@@ -242,8 +238,20 @@ public final class PartitionLogs implements AutoCloseable {
         openLock.lock();
         try {
             closed = true;
+            IOException failure = null;
             for (PartitionLog log : open.values()) {
-                log.close();
+                try {
+                    log.close();
+                } catch (IOException e) { // the others still have to be flushed
+                    if (failure == null) {
+                        failure = e;
+                    } else {
+                        failure.addSuppressed(e);
+                    }
+                }
+            }
+            if (failure != null) {
+                throw failure;
             }
         } finally {
             openLock.unlock();
