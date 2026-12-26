@@ -1,5 +1,6 @@
 """Starts target/broker.jar for the checks in this directory. Uses JAVA_HOME if it is set."""
 
+import functools
 import os
 import pathlib
 import re
@@ -10,8 +11,18 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 
 
+@functools.cache
+def _java():
+    """On Windows, `java` can be a launcher that starts another process. Killing it would leave the broker running."""
+    home = os.environ.get("JAVA_HOME")
+    if not home:
+        settings = subprocess.run(["java", "-XshowSettings:properties", "-version"], capture_output=True, text=True)
+        home = re.search(r"java\.home = (.+)", settings.stderr)[1].strip()
+    return os.path.join(home, "bin", "java")
+
+
 def _command(data_dir, arguments, heap=None):
-    java = os.path.join(os.environ["JAVA_HOME"], "bin", "java") if "JAVA_HOME" in os.environ else "java"
+    java = _java()
     options = [f"-Xmx{heap}"] if heap else []
     return [java, *options, "-jar", str(ROOT / "target" / "broker.jar"), "--listen.port=0", f"--data.dir={data_dir}",
             *arguments]
