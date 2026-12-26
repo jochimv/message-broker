@@ -24,8 +24,8 @@ import java.util.Set;
  */
 public record BrokerConfig(String listenHost, int listenPort, String advertisedHost, int advertisedPort,
         Path dataDir, LogSettings logSettings, Retention retention, int retentionCheckMillis,
-        int transactionalIdExpirationMillis, ConnectionLimits connectionLimits, KeyStoreFile tlsKeyStore, Path usersFile,
-        String metricsHost, int metricsPort, long offsetsRetentionMillis) {
+        int transactionalIdExpirationMillis, ConnectionLimits connectionLimits, KeyStoreFile tlsKeyStore,
+        Path usersFile, String metricsHost, int metricsPort, long offsetsRetentionMillis) {
     static final int NO_METRICS = -1;
 
     public record KeyStoreFile(Path file, String password) {
@@ -41,6 +41,7 @@ public record BrokerConfig(String listenHost, int listenPort, String advertisedH
     private static final String MAX_REQUEST_BYTES = "request.max.bytes";
     private static final String MAX_CONNECTIONS = "connections.max";
     private static final String MAX_IDLE = "connections.max.idle.ms";
+    private static final String MAX_LOGIN = "connections.max.login.ms";
     private static final String ADVERTISED_HOST = "advertised.host";
     private static final String ADVERTISED_PORT = "advertised.port";
     private static final String DATA_DIR = "data.dir";
@@ -59,8 +60,8 @@ public record BrokerConfig(String listenHost, int listenPort, String advertisedH
     private static final String METRICS_PORT = "metrics.port";
     private static final Set<String> NAMES = Set.of(LISTEN_HOST, LISTEN_PORT, ADVERTISED_HOST, ADVERTISED_PORT,
             DATA_DIR, MAX_SEGMENT_BYTES, FLUSH, FLUSH_INTERVAL, RETENTION_AGE, RETENTION_BYTES, RETENTION_CHECK,
-            MAX_REQUEST_BYTES, MAX_CONNECTIONS, MAX_IDLE, TRANSACTIONAL_ID_EXPIRATION, TLS_KEY_STORE, TLS_PASSWORD,
-            USERS_FILE, METRICS_HOST, METRICS_PORT, OFFSETS_RETENTION);
+            MAX_LOGIN, MAX_REQUEST_BYTES, MAX_CONNECTIONS, MAX_IDLE, TRANSACTIONAL_ID_EXPIRATION, TLS_KEY_STORE,
+            TLS_PASSWORD, USERS_FILE, METRICS_HOST, METRICS_PORT, OFFSETS_RETENTION);
     private static final String CONFIG_ARGUMENT = "config";
 
     /** @throws IllegalArgumentException if a setting is unknown or has an invalid value */
@@ -109,7 +110,8 @@ public record BrokerConfig(String listenHost, int listenPort, String advertisedH
                 new ConnectionLimits(
                         intSetting(settings, MAX_REQUEST_BYTES, 100 * 1024 * 1024, 1, Integer.MAX_VALUE),
                         intSetting(settings, MAX_CONNECTIONS, 10_000, 1, Integer.MAX_VALUE),
-                        intSetting(settings, MAX_IDLE, 10 * 60 * 1000, 1, Integer.MAX_VALUE)),
+                        intSetting(settings, MAX_IDLE, 10 * 60 * 1000, 1, Integer.MAX_VALUE),
+                        intSetting(settings, MAX_LOGIN, ConnectionLimits.DEFAULT_LOGIN_MILLIS, 1, Integer.MAX_VALUE)),
                 keyStoreSetting(settings),
                 settings.containsKey(USERS_FILE) ? Path.of(settings.getProperty(USERS_FILE)) : null,
                 settings.getProperty(METRICS_HOST, "127.0.0.1"),

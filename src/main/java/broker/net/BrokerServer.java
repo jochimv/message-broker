@@ -32,6 +32,10 @@ public final class BrokerServer implements AutoCloseable {
     private static final int MAX_MEMORY_WAIT_MILLIS = 60_000;
     /** How long a client may stop sending in the middle of a large request. */
     private static final int MAX_PAUSE_MILLIS = 30_000;
+    /** On top of the pause, for a large request. Slower clients would keep its memory from others for too long. */
+    private static final int MIN_BYTES_PER_MILLI = 100;
+    private static final long CHECK_MILLIS = 200;
+    private static final int CLOSE_MILLIS = 5000;
 
     private final ServerSocket listener;
     private final ConnectionLimits limits;
@@ -39,7 +43,7 @@ public final class BrokerServer implements AutoCloseable {
     private final RequestMemory requestMemory = new RequestMemory(Runtime.getRuntime().maxMemory() / 4);
     private final ResponseMemory responseMemory = new ResponseMemory(Runtime.getRuntime().maxMemory() / 4);
     private final Traffic traffic = new Traffic();
-    private final Set<Socket> connections = ConcurrentHashMap.newKeySet();
+    private final Set<Connection> connections = ConcurrentHashMap.newKeySet();
 
     private BrokerServer(ServerSocket listener, ConnectionLimits limits, Security security) {
         this.listener = listener;
@@ -68,6 +72,7 @@ public final class BrokerServer implements AutoCloseable {
     public void start(RequestRouter router) {
         // A platform thread, because virtual threads alone would not keep the process running.
         Thread.ofPlatform().name("acceptor").start(() -> acceptLoop(router));
+        Thread.ofPlatform().daemon().name("connection-limits").start(this::closeOverdue);
     }
 
     public int port() {
@@ -86,80 +91,57 @@ public final class BrokerServer implements AutoCloseable {
     @Override
     public void close() throws IOException {
         listener.close();
-        for (Socket socket : connections) {
-            closeQuietly(socket);
+        connections.forEach(Connection::close);
+    }
+
+    private void closeOverdue() {
+        while (!listener.isClosed()) {
+            long now = System.nanoTime();
+            connections.forEach(connection -> connection.closeIfOverdue(now));
+            pause(CHECK_MILLIS);
         }
     }
 
     private void acceptLoop(RequestRouter router) {
         while (!listener.isClosed()) {
             try {
-                Socket socket = listener.accept();
+                Connection connection = new Connection(listener.accept());
                 if (connections.size() >= limits.maxConnections()) {
                     LOG.log(Level.WARNING, "Refusing {0}: there are already {1} connections",
-                            socket.getRemoteSocketAddress(), String.valueOf(limits.maxConnections()));
-                    closeQuietly(socket);
+                            connection.peer(), String.valueOf(limits.maxConnections()));
+                    connection.close();
                     continue;
                 }
-                connections.add(socket);
+                connections.add(connection);
                 if (listener.isClosed()) { // close() may have missed this one
-                    closeQuietly(socket);
+                    connection.close();
                 }
-                Thread.ofVirtual().name("connection-" + socket.getRemoteSocketAddress())
-                        .start(() -> serve(socket, router));
+                Thread.ofVirtual().name("connection-" + connection.peer()).start(() -> serve(connection, router));
             } catch (IOException e) {
                 if (!listener.isClosed()) {
                     LOG.log(Level.ERROR, "Cannot accept a connection", e);
-                    pauseBeforeRetry();
+                    pause(ACCEPT_RETRY_MILLIS);
                 }
             }
         }
     }
 
-    /** Handles one request at a time, which keeps the responses in request order. */
-    private void serve(Socket accepted, RequestRouter router) {
-        String peer = String.valueOf(accepted.getRemoteSocketAddress());
+    /** Serves one client until it goes away or breaks a rule. */
+    private void serve(Connection connection, RequestRouter router) {
+        Socket accepted = connection.socket();
+        String peer = connection.peer();
         Tls tls = security.tls();
         Login login = security.users() == null ? Login.notNeeded()
                 : Login.required(security.users(), tls != null, peer);
+        if (tls != null || !login.isComplete()) {
+            connection.closeAfter(limits.loginMillis(), "it did not log in or agree on encryption in time");
+        }
         try (accepted; Socket socket = tls == null ? accepted : tls.encrypt(accepted)) {
-            accepted.setTcpNoDelay(true);
-            accepted.setSoTimeout(limits.idleMillis()); // only limits reading, not the time a request takes
-            FrameReader frames = new FrameReader(new BufferedInputStream(socket.getInputStream()));
-            DataOutputStream out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream()));
-            while (!login.hasFailed()) {
-                // Strangers cannot make the broker reserve much memory.
-                int length = frames.readLength(login.isComplete() ? limits.maxRequestBytes()
-                        : Math.min(limits.maxRequestBytes(), MAX_BYTES_BEFORE_LOGIN));
-                if (length == -1) {
-                    return;
-                }
-                try (ResponseMemory.Share memory = responseMemory.newShare()) {
-                    ByteWriter response;
-                    ApiKey api;
-                    long start;
-                    try (RequestMemory.Reservation reserved = requestMemory.reserve(length, MAX_MEMORY_WAIT_MILLIS)) {
-                        if (reserved == null) {
-                            LOG.log(Level.WARNING, "Closing connection from {0}: no memory for a request of {1} bytes",
-                                    peer, String.valueOf(length));
-                            return;
-                        }
-                        if (RequestMemory.isLarge(length)) { // others may be waiting for the memory
-                            accepted.setSoTimeout(Math.min(limits.idleMillis(), MAX_PAUSE_MILLIS));
-                        }
-                        byte[] request = frames.readBody(length);
-                        accepted.setSoTimeout(limits.idleMillis());
-                        start = System.nanoTime();
-                        response = router.route(request, login, memory);
-                        api = RequestRouter.apiOf(request);
-                    }
-                    if (response != null) {
-                        out.writeInt(response.size());
-                        response.writeTo(out);
-                        out.flush();
-                    }
-                    traffic.count(api, System.nanoTime() - start, length, response == null ? 0 : response.size());
-                }
+            try {
+                answerRequests(connection, socket, login, router);
+            } finally {
+                // The end of an encrypted connection is a message too, which the client may not accept.
+                connection.closeAfter(CLOSE_MILLIS, "it does not accept the end of the connection");
             }
         } catch (ProtocolException e) {
             LOG.log(Level.WARNING, "Closing connection from {0}: {1}", peer, e.getMessage());
@@ -172,23 +154,75 @@ public final class BrokerServer implements AutoCloseable {
         } catch (RuntimeException e) {
             LOG.log(Level.ERROR, "Closing connection from " + peer + " after an internal error", e);
         } finally {
-            connections.remove(accepted);
+            connections.remove(connection);
         }
     }
 
-    private static void pauseBeforeRetry() {
+    /** Handles one request at a time, which keeps the responses in request order. */
+    private void answerRequests(Connection connection, Socket socket, Login login, RequestRouter router)
+            throws IOException, InterruptedException {
+        Socket accepted = connection.socket();
+        accepted.setTcpNoDelay(true);
+        accepted.setSoTimeout(limits.idleMillis()); // only limits reading, not the time a request takes
+        FrameReader frames = new FrameReader(new BufferedInputStream(socket.getInputStream()));
+        DataOutputStream out = new DataOutputStream(new BufferedOutputStream(
+                connection.limitWaiting(socket.getOutputStream(), limits.idleMillis())));
+        while (!login.hasFailed()) {
+            // Strangers cannot make the broker reserve much memory.
+            int length = frames.readLength(login.isComplete() ? limits.maxRequestBytes()
+                    : Math.min(limits.maxRequestBytes(), MAX_BYTES_BEFORE_LOGIN));
+            if (length == -1) {
+                return;
+            }
+            if (login.isComplete()) {
+                connection.removeLimit(); // encryption works too, or the length would not have arrived
+            }
+            try (ResponseMemory.Share memory = responseMemory.newShare()) {
+                ByteWriter response;
+                ApiKey api;
+                long start;
+                try (RequestMemory.Reservation reserved = requestMemory.reserve(length, MAX_MEMORY_WAIT_MILLIS)) {
+                    if (reserved == null) {
+                        LOG.log(Level.WARNING, "Closing connection from {0}: no memory for a request of {1} bytes",
+                                connection.peer(), String.valueOf(length));
+                        return;
+                    }
+                    byte[] request = readRequest(connection, frames, length);
+                    start = System.nanoTime();
+                    response = router.route(request, login, memory);
+                    api = RequestRouter.apiOf(request);
+                }
+                if (login.isComplete()) {
+                    connection.removeLimit(); // maybe this request completed the login
+                }
+                if (response != null) {
+                    out.writeInt(response.size());
+                    response.writeTo(out);
+                    out.flush();
+                }
+                traffic.count(api, System.nanoTime() - start, length, response == null ? 0 : response.size());
+            }
+        }
+    }
+
+    private byte[] readRequest(Connection connection, FrameReader frames, int length) throws IOException {
+        if (!RequestMemory.isLarge(length)) {
+            return frames.readBody(length);
+        }
+        // Others may be waiting for the memory. Strangers never get here, so their limit is not replaced.
+        connection.socket().setSoTimeout(Math.min(limits.idleMillis(), MAX_PAUSE_MILLIS));
+        connection.closeAfter(MAX_PAUSE_MILLIS + length / MIN_BYTES_PER_MILLI, "it sends a large request too slowly");
+        byte[] request = frames.readBody(length);
+        connection.removeLimit();
+        connection.socket().setSoTimeout(limits.idleMillis());
+        return request;
+    }
+
+    private static void pause(long millis) {
         try {
-            Thread.sleep(ACCEPT_RETRY_MILLIS);
+            Thread.sleep(millis);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-        }
-    }
-
-    private static void closeQuietly(Socket socket) {
-        try {
-            socket.close();
-        } catch (IOException e) {
-            LOG.log(Level.DEBUG, "Cannot close a connection", e);
         }
     }
 }

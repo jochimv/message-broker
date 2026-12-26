@@ -3,7 +3,13 @@ package broker.net;
 /**
  * @param maxRequestBytes larger requests close the connection
  * @param maxConnections further clients are turned away
- * @param idleMillis a connection is closed when its client sends nothing for this long
+ * @param idleMillis a connection is closed when its client sends nothing, or does not read its answers, for this long
+ * @param loginMillis how long a client may take to log in and to agree on encryption
  */
-public record ConnectionLimits(int maxRequestBytes, int maxConnections, int idleMillis) {
+public record ConnectionLimits(int maxRequestBytes, int maxConnections, int idleMillis, int loginMillis) {
+    public static final int DEFAULT_LOGIN_MILLIS = 15_000;
+
+    public ConnectionLimits(int maxRequestBytes, int maxConnections, int idleMillis) {
+        this(maxRequestBytes, maxConnections, idleMillis, DEFAULT_LOGIN_MILLIS);
+    }
 }

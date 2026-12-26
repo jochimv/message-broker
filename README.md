@@ -76,7 +76,8 @@ the file.
 | `metrics.host` | `127.0.0.1` | Address for that. It has no encryption and no login, and shows the names of topics and groups |
 | `request.max.bytes` | `104857600` | Larger requests close the connection |
 | `connections.max` | `10000` | Further clients are turned away |
-| `connections.max.idle.ms` | `600000` | Close a connection when its client sends nothing for this long |
+| `connections.max.idle.ms` | `600000` | Close a connection when its client sends nothing, or does not read its answers, for this long |
+| `connections.max.login.ms` | `15000` | Close a connection when its client takes longer than this to log in or to agree on encryption |
 
 Old messages are deleted in whole files, and the newest file of a partition always stays. So a partition can keep up
 to `segment.max.bytes` more than the limits say. A topic can have its own `retention.ms` and `retention.bytes`, where
