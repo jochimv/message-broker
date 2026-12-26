@@ -15,7 +15,8 @@ public final class ScramExchange implements Exchange {
     public static final String NAME = "SCRAM-SHA-256";
     private static final int NONCE_BYTES = 18;
     /** The start says that the client does not bind the login to the encryption, which we do not support. */
-    private static final Pattern FIRST = Pattern.compile("([ny],(?:a=([^,]*))?,)(n=([^,]+),r=([\\x21-\\x2B\\x2D-\\x7E]+)(?:,.*)?)");
+    private static final Pattern FIRST = Pattern.compile(
+            "([ny],(?:a=([^,]*))?,)(n=([^,]+),r=([\\x21-\\x2B\\x2D-\\x7E]+)(?:,.*)?)");
     private static final Pattern FINAL = Pattern.compile("(c=([^,]+),r=([^,]+)(?:,.*)?),p=([^,]+)");
 
     private final Users users;

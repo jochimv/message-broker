@@ -62,6 +62,7 @@ the file.
 | `advertised.port` | `listen.port` | Port that clients are told to connect to |
 | `data.dir` | `data` | Where topics and messages are stored |
 | `segment.max.bytes` | `134217728` | A partition starts a new file when the current one would grow over this size |
+| `disk.min.free.bytes` | `268435456` | Refuse new messages while the disk has less free space than this. Producers try again for a while, and it goes on by itself when there is more space. 0 turns this off |
 | `flush` | `always` | `always` flushes messages to disk before confirming them. `interval` flushes in the background, which is faster, but **a power loss can lose confirmed messages** |
 | `flush.interval.ms` | `1000` | How often `flush=interval` flushes |
 | `retention.ms` | keep forever | Delete messages older than this |
@@ -185,7 +186,7 @@ of Prometheus, but it is also readable without tools.
 - There is one server and no replication. If its disk is lost, the messages are lost.
 - A producer that retries after a lost connection can store a message twice, unless it numbers its messages
   (`enable.idempotence`) or uses transactions.
-- By default there are no limits for old messages, so the disk fills up eventually.
+- By default there are no limits for old messages, so the disk fills up eventually. Then new messages are refused.
 - Looking up an offset by time finds the exact message only if it is not compressed or compressed with gzip. For the
   other types it finds the right batch, so a reader can get a few older messages first.
 - Encryption and logins are off by default, and nobody has reviewed them. Do not make the broker reachable from the

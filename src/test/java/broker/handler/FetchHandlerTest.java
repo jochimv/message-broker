@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import broker.log.DiskSpace;
 import broker.log.LogSettings;
 import broker.log.PartitionLog;
 import broker.log.TestBatches;
@@ -49,7 +50,7 @@ class FetchHandlerTest {
         topics.create(new Topic("t", 3));
         logs = PartitionLogs.open(dir, topics, LogSettings.flushAlways(1_000_000));
         AppendSignal signal = new AppendSignal();
-        producer = new ProduceHandler(logs, signal, null);
+        producer = new ProduceHandler(logs, signal, null, DiskSpace.UNLIMITED);
         handler = new FetchHandler(logs, signal);
     }
 

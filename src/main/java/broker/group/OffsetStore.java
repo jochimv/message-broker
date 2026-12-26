@@ -157,7 +157,7 @@ public final class OffsetStore implements AutoCloseable {
         }
     }
 
-    boolean isClosed() {
+    public boolean isClosed() {
         return closed;
     }
 

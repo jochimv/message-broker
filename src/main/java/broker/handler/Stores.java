@@ -1,6 +1,7 @@
 package broker.handler;
 
 import broker.group.OffsetStore;
+import broker.log.DiskSpace;
 import broker.log.LogSettings;
 import broker.log.ProducerIds;
 import broker.topic.PartitionLogs;
@@ -11,10 +12,16 @@ import java.nio.file.Path;
 
 /** Everything in the data directory, opened and ready to use. */
 public record Stores(TopicRegistry topics, PartitionLogs logs, OffsetStore offsets, ProducerIds producerIds,
-        AppendSignal signal, TransactionCoordinator transactions) implements AutoCloseable {
+        AppendSignal signal, TransactionCoordinator transactions, DiskSpace space) implements AutoCloseable {
 
     public static Stores open(Path dataDir, LogSettings settings, long transactionalIdExpirationMillis)
             throws IOException {
+        return open(dataDir, settings, transactionalIdExpirationMillis, 0);
+    }
+
+    /** @param minFreeBytes refuse new messages when the disk has less space, see {@link DiskSpace} */
+    public static Stores open(Path dataDir, LogSettings settings, long transactionalIdExpirationMillis,
+            long minFreeBytes) throws IOException {
         TopicRegistry topics = TopicRegistry.open(dataDir);
         ProducerIds producerIds = ProducerIds.open(dataDir);
         AppendSignal signal = new AppendSignal();
@@ -24,7 +31,8 @@ public record Stores(TopicRegistry topics, PartitionLogs logs, OffsetStore offse
             offsets = OffsetStore.open(dataDir);
             TransactionCoordinator transactions = TransactionCoordinator.open(dataDir, producerIds,
                     new TransactionParticipants(topics, logs, offsets, signal), transactionalIdExpirationMillis);
-            return new Stores(topics, logs, offsets, producerIds, signal, transactions);
+            return new Stores(topics, logs, offsets, producerIds, signal, transactions,
+                    DiskSpace.watch(dataDir, minFreeBytes, offsets::isClosed));
         } catch (IOException | RuntimeException e) {
             closeAll(logs, offsets, null, e);
             throw e;

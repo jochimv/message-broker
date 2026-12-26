@@ -40,7 +40,8 @@ public final class Broker implements AutoCloseable {
         Stores stores = null;
         BrokerServer server = null;
         try {
-            stores = Stores.open(config.dataDir(), config.logSettings(), config.transactionalIdExpirationMillis());
+            stores = Stores.open(config.dataDir(), config.logSettings(), config.transactionalIdExpirationMillis(),
+                    config.minFreeDiskBytes());
             stores.logs().deleteOldMessagesRegularly(config.retention(), config.retentionCheckMillis());
             // Bound before the rest, because the advertised port may be the one chosen by the system.
             server = BrokerServer.bind(config.listenHost(), config.listenPort(),

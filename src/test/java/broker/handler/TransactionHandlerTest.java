@@ -241,7 +241,7 @@ class TransactionHandlerTest {
 
     private ErrorCode produce(int partition, int sequence) {
         byte[] batch = TestBatches.transactional(1, producer.producerId(), producer.producerEpoch(), sequence);
-        return new ProduceHandler(stores.logs(), stores.signal(), stores.transactions())
+        return new ProduceHandler(stores.logs(), stores.signal(), stores.transactions(), stores.space())
                 .handle(new ProduceRequest((short) -1,
                         List.of(new TopicData("t", List.of(new PartitionData(partition, batch))))))
                 .topics().get(0).partitions().get(0).error();

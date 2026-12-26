@@ -109,7 +109,7 @@ public final class RequestRouter {
         this.groupAdminHandler = new GroupAdminHandler(topics, groups, offsets);
         this.transactionHandler = new TransactionHandler(topics, groups, stores.transactions());
         this.transactionAdminHandler = new TransactionAdminHandler(stores.transactions());
-        this.produceHandler = new ProduceHandler(logs, signal, stores.transactions());
+        this.produceHandler = new ProduceHandler(logs, signal, stores.transactions(), stores.space());
         this.fetchHandler = new FetchHandler(logs, signal);
         this.listOffsetsHandler = new ListOffsetsHandler(logs);
         this.deleteRecordsHandler = new DeleteRecordsHandler(logs);
@@ -201,7 +201,8 @@ public final class RequestRouter {
                 JoinGroupRequest request = JoinGroupRequest.read(in, version);
                 in.expectEnd();
                 // From version 4 on, clients know that a new member has to join twice.
-                guard.joinGroup(request, allowed -> groupHandler.join(allowed, clientId, version >= 4)).write(out, version);
+                guard.joinGroup(request, allowed -> groupHandler.join(allowed, clientId, version >= 4))
+                        .write(out, version);
             }
             case HEARTBEAT -> {
                 HeartbeatRequest request = HeartbeatRequest.read(in, version);

@@ -1,6 +1,7 @@
 package broker.handler;
 
 import broker.group.TopicPartition;
+import broker.log.DiskSpace;
 import broker.log.InvalidBatchException;
 import broker.log.InvalidSequenceException;
 import broker.log.PartitionLog;
@@ -34,8 +35,11 @@ public final class ProduceHandler {
     private final PartitionLogs logs;
     private final AppendSignal signal;
     private final TransactionCoordinator transactions;
+    private final DiskSpace space;
 
-    public ProduceHandler(PartitionLogs logs, AppendSignal signal, TransactionCoordinator transactions) {
+    public ProduceHandler(PartitionLogs logs, AppendSignal signal, TransactionCoordinator transactions,
+            DiskSpace space) {
+        this.space = space;
         this.logs = logs;
         this.signal = signal;
         this.transactions = transactions;
@@ -75,6 +79,9 @@ public final class ProduceHandler {
             }
             if (partition.records() == null) {
                 return failed(partition, ErrorCode.CORRUPT_MESSAGE, "There are no batches");
+            }
+            if (!space.tryUse(partition.records().length)) { // clients try again after this error
+                return failed(partition, ErrorCode.STORAGE_ERROR, "The disk is almost full");
             }
             TransactionalProducer producer = PartitionLog.transactionalProducer(partition.records());
             if (producer == null) {

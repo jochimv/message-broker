@@ -107,6 +107,7 @@ public final class CreateTopicsHandler {
     }
 
     private static TopicResult alreadyExists(String name) {
-        return new TopicResult(name, ErrorCode.TOPIC_ALREADY_EXISTS, "A topic with this name already exists. Upper and lower case do not count");
+        return new TopicResult(name, ErrorCode.TOPIC_ALREADY_EXISTS,
+                "A topic with this name already exists. Upper and lower case do not count");
     }
 }

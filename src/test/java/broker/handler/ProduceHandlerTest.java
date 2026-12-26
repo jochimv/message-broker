@@ -2,6 +2,7 @@ package broker.handler;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import broker.log.DiskSpace;
 import broker.log.LogSettings;
 import broker.log.TestBatches;
 import broker.protocol.ErrorCode;
@@ -39,7 +40,7 @@ class ProduceHandlerTest {
         Files.write(dir.resolve("t-2").resolve("00000000000000000000.log"), new byte[100]); // damaged
         Files.createFile(dir.resolve("t-2").resolve("00000000000000000005.log")); // so the first is not the last
         logs = PartitionLogs.open(dir, topics, LogSettings.flushAlways(1_000_000));
-        handler = new ProduceHandler(logs, new AppendSignal(), null);
+        handler = new ProduceHandler(logs, new AppendSignal(), null, DiskSpace.UNLIMITED);
     }
 
     @AfterEach
@@ -68,6 +69,16 @@ class ProduceHandlerTest {
     }
 
     @Test
+    void refusesMessagesBeforeTheDiskIsFull() throws IOException {
+        DiskSpace full = DiskSpace.watch(dir, Long.MAX_VALUE, () -> true);
+        handler = new ProduceHandler(logs, new AppendSignal(), null, full);
+        assertEquals(ErrorCode.STORAGE_ERROR, produce(1, "t", 0, batch(1)).error());
+        assertEquals(0, logs.find("t", 0).endOffset());
+        handler = new ProduceHandler(logs, new AppendSignal(), null, DiskSpace.UNLIMITED); // now there is space
+        assertEquals(ErrorCode.NONE, produce(1, "t", 0, batch(1)).error());
+    }
+
+    @Test
     void partitionsSucceedOrFailOnTheirOwn() throws IOException {
         List<PartitionResult> results = handler.handle(new ProduceRequest((short) 1, List.of(new TopicData("t",
                 List.of(new PartitionData(9, batch(1)), new PartitionData(1, batch(2)))))))
@@ -83,7 +94,7 @@ class ProduceHandlerTest {
         topics.create(new Topic("a", 60));
         topics.create(new Topic("b", 60));
         try (PartitionLogs many = PartitionLogs.open(dir.resolve("many"), topics, LogSettings.flushAlways(1_000_000))) {
-            ProduceHandler all = new ProduceHandler(many, new AppendSignal(), null);
+            ProduceHandler all = new ProduceHandler(many, new AppendSignal(), null, DiskSpace.UNLIMITED);
             List<TopicData> data = List.of(new TopicData("b", increasingBatches()),
                     new TopicData("missing", increasingBatches()), new TopicData("a", increasingBatches()));
             for (int round = 0; round < 3; round++) {

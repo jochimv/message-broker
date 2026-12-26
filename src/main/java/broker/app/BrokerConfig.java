@@ -22,11 +22,13 @@ import java.util.Set;
  * @param permissionsFile what each user may do, or null for everything
  * @param metricsPort {@link #NO_METRICS} if they are off
  * @param offsetsRetentionMillis how long to keep committed offsets of groups that are not used
+ * @param minFreeDiskBytes refuse new messages when the disk has less space, or 0 to try until it is full
  */
 public record BrokerConfig(String listenHost, int listenPort, String advertisedHost, int advertisedPort,
         Path dataDir, LogSettings logSettings, Retention retention, int retentionCheckMillis,
         int transactionalIdExpirationMillis, ConnectionLimits connectionLimits, KeyStoreFile tlsKeyStore,
-        Path usersFile, Path permissionsFile, String metricsHost, int metricsPort, long offsetsRetentionMillis) {
+        Path usersFile, Path permissionsFile, String metricsHost, int metricsPort, long offsetsRetentionMillis,
+        long minFreeDiskBytes) {
     static final int NO_METRICS = -1;
 
     public record KeyStoreFile(Path file, String password) {
@@ -46,6 +48,7 @@ public record BrokerConfig(String listenHost, int listenPort, String advertisedH
     private static final String ADVERTISED_HOST = "advertised.host";
     private static final String ADVERTISED_PORT = "advertised.port";
     private static final String DATA_DIR = "data.dir";
+    private static final String MIN_FREE_DISK = "disk.min.free.bytes";
     private static final String FLUSH = "flush";
     private static final String FLUSH_INTERVAL = "flush.interval.ms";
     private static final String MAX_SEGMENT_BYTES = "segment.max.bytes";
@@ -61,7 +64,7 @@ public record BrokerConfig(String listenHost, int listenPort, String advertisedH
     private static final String METRICS_HOST = "metrics.host";
     private static final String METRICS_PORT = "metrics.port";
     private static final Set<String> NAMES = Set.of(LISTEN_HOST, LISTEN_PORT, ADVERTISED_HOST, ADVERTISED_PORT,
-            DATA_DIR, MAX_SEGMENT_BYTES, FLUSH, FLUSH_INTERVAL, RETENTION_AGE, RETENTION_BYTES, RETENTION_CHECK,
+            DATA_DIR, MIN_FREE_DISK, MAX_SEGMENT_BYTES, FLUSH, FLUSH_INTERVAL, RETENTION_AGE, RETENTION_BYTES, RETENTION_CHECK,
             MAX_LOGIN, MAX_REQUEST_BYTES, MAX_CONNECTIONS, MAX_IDLE, TRANSACTIONAL_ID_EXPIRATION, TLS_KEY_STORE,
             TLS_PASSWORD, USERS_FILE, PERMISSIONS_FILE, METRICS_HOST, METRICS_PORT, OFFSETS_RETENTION);
     private static final String CONFIG_ARGUMENT = "config";
@@ -123,7 +126,8 @@ public record BrokerConfig(String listenHost, int listenPort, String advertisedH
                 settings.containsKey(PERMISSIONS_FILE) ? Path.of(settings.getProperty(PERMISSIONS_FILE)) : null,
                 settings.getProperty(METRICS_HOST, "127.0.0.1"),
                 settings.containsKey(METRICS_PORT) ? intSetting(settings, METRICS_PORT, 0, 0, 65_535) : NO_METRICS,
-                limitSetting(settings, OFFSETS_RETENTION));
+                limitSetting(settings, OFFSETS_RETENTION),
+                longSetting(settings, MIN_FREE_DISK, 256 * 1024 * 1024, 0, Long.MAX_VALUE));
     }
 
     private static KeyStoreFile keyStoreSetting(Properties settings) {
