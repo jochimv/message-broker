@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 /** Reads protocol primitive types from one message. Any malformed input throws {@link ProtocolException}. */
 public final class ByteReader {
     private static final int MAX_VARINT_BYTES = 5;
+    private static final int MAX_STRING_BYTES = Short.MAX_VALUE;
 
     private final ByteBuffer buffer;
 
@@ -153,6 +154,9 @@ public final class ByteReader {
 
     private String readUtf8(int length) {
         require(length);
+        if (length > MAX_STRING_BYTES) { // only possible for compact strings
+            throw new ProtocolException("A string has " + length + " bytes");
+        }
         ByteBuffer slice = buffer.slice(buffer.position(), length);
         buffer.position(buffer.position() + length);
         try {

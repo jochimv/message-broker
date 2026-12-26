@@ -8,16 +8,19 @@ import broker.net.BrokerServer;
 import broker.net.RequestRouter;
 import broker.net.Security;
 import broker.net.Tls;
+import broker.util.Background;
 import java.io.IOException;
 
 /** A running broker: opens the data, then serves clients until closed. */
 public final class Broker implements AutoCloseable {
     private static final int BROKER_ID = 0;
+    private static final long USERS_CHECK_MILLIS = 1000;
 
     private final DirectoryLock lock;
     private final Stores stores;
     private final BrokerServer server;
     private final MetricsServer metrics; // null if they are off
+    private volatile boolean closed;
 
     private Broker(DirectoryLock lock, Stores stores, BrokerServer server, MetricsServer metrics) {
         this.lock = lock;
@@ -46,7 +49,11 @@ public final class Broker implements AutoCloseable {
                     config.offsetsRetentionMillis());
             MetricsServer metrics = startMetrics(config, server, stores);
             server.start(router);
-            return new Broker(lock, stores, server, metrics);
+            Broker broker = new Broker(lock, stores, server, metrics);
+            if (users != null) {
+                Background.repeat("users", USERS_CHECK_MILLIS, () -> broker.closed, users::refresh);
+            }
+            return broker;
         } catch (IOException | RuntimeException e) {
             try (lock; Stores openStores = stores; BrokerServer openServer = server) {
                 throw e; // after closing what is open; null is skipped
@@ -73,6 +80,7 @@ public final class Broker implements AutoCloseable {
     /** Stops serving first and releases the directory last. */
     @Override
     public void close() throws IOException {
+        closed = true;
         try (lock; stores; server; metrics) {
             // closed in reverse order, even if closing one of them fails
         }

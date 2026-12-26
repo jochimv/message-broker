@@ -48,8 +48,9 @@ public final class Login {
         return new Login(users, encrypted, peer);
     }
 
+    /** The user may have been removed since the login. */
     public boolean allows(ApiKey api) {
-        return isComplete() || ALWAYS_ALLOWED.contains(api);
+        return users == null || ALWAYS_ALLOWED.contains(api) || exchange != null && exchange.isValid();
     }
 
     public boolean isComplete() {

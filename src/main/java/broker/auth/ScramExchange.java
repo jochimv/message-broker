@@ -107,4 +107,9 @@ public final class ScramExchange implements Exchange {
     public String user() {
         return user;
     }
+
+    @Override
+    public boolean isValid() {
+        return user != null && users.areCurrent(user, credentials);
+    }
 }

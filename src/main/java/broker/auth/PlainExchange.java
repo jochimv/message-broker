@@ -17,6 +17,7 @@ public final class PlainExchange implements Exchange {
     private static final int MAX_WAIT_SECONDS = 10;
 
     private final Users users;
+    private Credentials credentials;
     private String user;
 
     public PlainExchange(Users users) {
@@ -51,7 +52,8 @@ public final class PlainExchange implements Exchange {
             throw new LoginFailedException("Interrupted");
         }
         try {
-            return users.find(name).matches(password);
+            credentials = users.find(name);
+            return credentials.matches(password);
         } finally {
             CHECKS.release();
         }
@@ -60,5 +62,10 @@ public final class PlainExchange implements Exchange {
     @Override
     public String user() {
         return user;
+    }
+
+    @Override
+    public boolean isValid() {
+        return user != null && users.areCurrent(user, credentials);
     }
 }

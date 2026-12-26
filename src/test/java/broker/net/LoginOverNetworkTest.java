@@ -1,6 +1,7 @@
 package broker.net;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import broker.auth.Users;
@@ -10,11 +11,13 @@ import broker.handler.ResponseMemory;
 import broker.handler.Stores;
 import broker.log.LogSettings;
 import broker.log.Retention;
+import broker.protocol.ProtocolException;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.net.Socket;
 import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HexFormat;
 import org.junit.jupiter.api.AfterEach;
@@ -108,6 +111,18 @@ class LoginOverNetworkTest {
         assertEquals(hex("00000007 0000 ffff 00000000 0000000000000000"), route(authenticate("\0ann\0right"), login));
         assertTrue(route(METADATA, login).length() > 20);
         assertEquals(hex("00000007 0022 00000000"), route(PLAIN, login)); // once is enough
+    }
+
+    @Test
+    void removedUserCannotContinue() throws Exception {
+        Path file = dir.resolve("users");
+        Users users = Users.load(file);
+        var login = Login.required(users, true, "test");
+        route(PLAIN, login);
+        route(authenticate("\0ann\0right"), login);
+        Files.writeString(file, "");
+        users.refresh();
+        assertThrows(ProtocolException.class, () -> route(METADATA, login));
     }
 
     private String route(String request, Login login) {

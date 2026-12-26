@@ -112,7 +112,8 @@ java -jar target/broker.jar add-user users.txt ann
 ```
 
 With `users.file=users.txt`, clients have to log in with `SCRAM-SHA-256`, or with `PLAIN` if the connection is
-encrypted. The file is read when the broker starts. Every user may do everything.
+encrypted. Every user may do everything. The broker notices changes in the file within a second. To remove a user,
+delete the line. That also ends the connections of this user, and so does a new password.
 
 ### Metrics
 

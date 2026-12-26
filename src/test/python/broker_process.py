@@ -12,7 +12,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[3]
 
 
 @functools.cache
-def _java():
+def java():
     """On Windows, `java` can be a launcher that starts another process. Killing it would leave the broker running."""
     home = os.environ.get("JAVA_HOME")
     if not home:
@@ -22,9 +22,8 @@ def _java():
 
 
 def _command(data_dir, arguments, heap=None):
-    java = _java()
     options = [f"-Xmx{heap}"] if heap else []
-    return [java, *options, "-jar", str(ROOT / "target" / "broker.jar"), "--listen.port=0", f"--data.dir={data_dir}",
+    return [java(), *options, "-jar", str(ROOT / "target" / "broker.jar"), "--listen.port=0", f"--data.dir={data_dir}",
             *arguments]
 
 

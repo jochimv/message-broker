@@ -138,7 +138,7 @@ public final class RequestRouter {
             throw new ProtocolException("Unsupported API key " + header.apiKey());
         }
         if (!login.allows(api)) {
-            throw new ProtocolException(api + " without a login");
+            throw new ProtocolException(api + " without a valid login");
         }
 
         ByteWriter out = new ByteWriter();

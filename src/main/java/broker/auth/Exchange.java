@@ -8,4 +8,7 @@ public interface Exchange {
 
     /** Returns the name of the user once the client has proved it, and null before. */
     String user();
+
+    /** Whether the login is complete, and the user still exists and has the same password. */
+    boolean isValid();
 }

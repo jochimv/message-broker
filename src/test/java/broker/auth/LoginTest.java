@@ -133,6 +133,46 @@ class LoginTest {
         assertFalse(e.getMessage().contains("secret"), e.getMessage());
     }
 
+    @Test
+    void changesInTheFileAreNoticed() throws Exception {
+        Path file = dir.resolve("users");
+        Users.save(file, "ann", "one");
+        Users.save(file, "bob", "two");
+        Users users = Users.load(file);
+        PlainExchange ann = login(users, "ann", "one");
+        PlainExchange bob = login(users, "bob", "two");
+
+        Users.save(file, "carol", "three");
+        users.refresh();
+        assertTrue(login(users, "carol", "three").isValid() && ann.isValid() && bob.isValid());
+
+        Users.save(file, "ann", "one"); // the same password, but stored with another salt
+        List<String> lines = Files.readAllLines(file);
+        Files.write(file, lines.stream().filter(line -> !line.startsWith("bob")).toList());
+        users.refresh();
+        assertFalse(ann.isValid());
+        assertFalse(bob.isValid());
+        assertThrows(LoginFailedException.class, () -> login(users, "bob", "two"));
+        PlainExchange again = login(users, "ann", "one");
+
+        Files.writeString(file, "nonsense");
+        users.refresh();
+        Files.delete(file);
+        users.refresh();
+        users.refresh();
+        assertTrue(again.isValid());
+        Files.writeString(file, "");
+        users.refresh();
+        assertFalse(again.isValid());
+    }
+
+    private static PlainExchange login(Users users, String name, String password) throws LoginFailedException {
+        PlainExchange exchange = new PlainExchange(users);
+        assertFalse(exchange.isValid());
+        exchange.answer(utf8("\0" + name + "\0" + password));
+        return exchange;
+    }
+
     private static String answer(Exchange exchange, String message) throws LoginFailedException {
         return new String(exchange.answer(utf8(message)), StandardCharsets.UTF_8);
     }

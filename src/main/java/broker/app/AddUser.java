@@ -21,7 +21,7 @@ final class AddUser {
             throw new IllegalArgumentException("Usage: " + COMMAND + " <users file> <name>");
         }
         Users.save(Path.of(args[1]), args[2], readPassword());
-        System.out.println("Saved. A running broker reads the file when it starts again.");
+        System.out.println("Saved. A running broker notices it within a second.");
     }
 
     private static String readPassword() throws IOException {
