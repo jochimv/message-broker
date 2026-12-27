@@ -7,6 +7,7 @@ import broker.protocol.AlterConfigsRequest;
 import broker.protocol.AlterConfigsRequest.Change;
 import broker.protocol.AlterConfigsResponse;
 import broker.protocol.ByteReader;
+import broker.protocol.ByteWriter;
 import broker.protocol.ConfigResource;
 import broker.protocol.DescribeConfigsRequest;
 import broker.protocol.DescribeConfigsRequest.Query;
@@ -54,6 +55,17 @@ class ConfigsTest {
                 alter(TOPIC, false, new AlterConfigsRequest.Entry("retention.ms", AlterConfigsRequest.DELETE, null)));
         assertEquals(List.of(new Entry("retention.ms", "5000", false)),
                 describe(TOPIC, List.of("retention.ms", "unknown")).entries());
+    }
+
+    @Test
+    void veryLongNamesStillGetAnAnswer() {
+        String name = "x".repeat(Short.MAX_VALUE);
+        for (byte operation : new byte[] {AlterConfigsRequest.SET, 2}) {
+            AlterConfigsResponse response = handler.alter(new AlterConfigsRequest(
+                    List.of(new Change(TOPIC, List.of(new AlterConfigsRequest.Entry(name, operation, "1")))), false));
+            assertEquals(ErrorCode.INVALID_CONFIG, response.results().get(0).error());
+            response.write(new ByteWriter());
+        }
     }
 
     @Test

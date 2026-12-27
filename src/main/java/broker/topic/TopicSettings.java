@@ -1,6 +1,7 @@
 package broker.topic;
 
 import broker.log.Retention;
+import broker.util.LogText;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,7 +33,7 @@ public record TopicSettings(Map<String, Long> values) {
      */
     public TopicSettings with(String name, String value) {
         if (!NAMES.contains(name)) {
-            throw new IllegalArgumentException("Unsupported setting " + name + ". There are: "
+            throw new IllegalArgumentException("Unsupported setting " + LogText.of(name) + ". There are: "
                     + String.join(", ", NAMES));
         }
         Map<String, Long> changed = new HashMap<>(values);

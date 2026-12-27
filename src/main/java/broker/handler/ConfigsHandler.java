@@ -13,6 +13,7 @@ import broker.protocol.ErrorCode;
 import broker.topic.Topic;
 import broker.topic.TopicRegistry;
 import broker.topic.TopicSettings;
+import broker.util.LogText;
 import java.io.IOException;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
@@ -90,7 +91,7 @@ public final class ConfigsHandler {
             changed = switch (entry.operation()) {
                 case AlterConfigsRequest.SET -> changed.with(entry.name(), entry.value());
                 case AlterConfigsRequest.DELETE -> changed.with(entry.name(), null);
-                default -> throw new IllegalArgumentException(entry.name() + " is not a list");
+                default -> throw new IllegalArgumentException(LogText.of(entry.name()) + " is not a list");
             };
         }
         return changed;

@@ -1,6 +1,6 @@
 package broker.util;
 
-/** Text from clients, made safe for the log. */
+/** Text from clients, made safe for the log and for error messages. */
 public final class LogText {
     private static final int MAX_CHARACTERS = 300;
 
