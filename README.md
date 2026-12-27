@@ -198,6 +198,8 @@ of Prometheus, but it is also readable without tools.
 - The members of consumer groups, their committed offsets, and transactions can each use at most about an eighth of
   Java's memory. New ones are refused once half of that is used, so that existing ones can go on. This is enough for
   some hundred thousand offsets per GB. `offsets.retention.ms` and `transactional.id.expiration.ms` make room again.
+- To recognise repeated batches, each partition remembers up to 10,000 producers, and fewer if all partitions together
+  need too much memory. The one that was silent the longest is forgotten first, and could then store a batch twice.
 - On the same Windows computer, the Python client (librdkafka 2.16.0) reads large messages at only about 110 MB/s. It
   reaches 700 MB/s when the answers come half a millisecond later, so the client seems to handle early answers badly.
 - Starting reads and checks every stored message, so it takes longer the more data there is.

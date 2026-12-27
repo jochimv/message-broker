@@ -86,12 +86,32 @@ class ProducerSequencesTest {
 
     @Test
     void theOldestProducerIsForgottenWhenThereAreTooMany() throws Exception {
-        ProducerSequences sequences = new ProducerSequences(2);
+        ProducerSequences sequences = new ProducerSequences(2, new ProducerSequences.Limit(100));
         for (long id = 1; id <= 3; id++) {
             sequences.add(header(TestBatches.numbered(1, id, 0, 0)));
         }
         assertEquals(-1, sequences.findDuplicate(header(TestBatches.numbered(1, 1, 0, 0))));
         assertEquals(0, sequences.findDuplicate(header(TestBatches.numbered(1, 2, 0, 0))));
+    }
+
+    @Test
+    void allLogsTogetherRememberOnlySomeProducers() throws Exception {
+        ProducerSequences.Limit limit = new ProducerSequences.Limit(100);
+        List<ProducerSequences> logs = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            ProducerSequences log = new ProducerSequences(80, limit);
+            for (long id = 0; id < 200; id++) {
+                log.add(header(TestBatches.numbered(1, id, 0, 0)));
+                assertEquals(0, log.findDuplicate(header(TestBatches.numbered(1, id, 0, 0))));
+            }
+            logs.add(log);
+        }
+        assertEquals(80 + 20 + 10 + 10, limit.count());
+        // The later logs still remember their latest ones.
+        assertEquals(0, logs.get(3).findDuplicate(header(TestBatches.numbered(1, 190, 0, 0))));
+        assertEquals(-1, logs.get(3).findDuplicate(header(TestBatches.numbered(1, 189, 0, 0))));
+        logs.forEach(ProducerSequences::clear);
+        assertEquals(0, limit.count());
     }
 
     @Test

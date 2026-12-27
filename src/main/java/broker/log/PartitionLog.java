@@ -46,7 +46,9 @@ public final class PartitionLog implements AutoCloseable {
     /** By first offset. The last one is the only one that grows. */
     private final ConcurrentSkipListMap<Long, Segment> segments = new ConcurrentSkipListMap<>();
     private final ReentrantLock appendLock = new ReentrantLock();
-    private final ProducerSequences producers = new ProducerSequences(MAX_PRODUCERS); // guarded by appendLock
+    /** Guarded by appendLock. */
+    private final ProducerSequences producers =
+            new ProducerSequences(MAX_PRODUCERS, ProducerSequences.Limit.OF_ALL_LOGS);
     private final Transactions transactions = new Transactions(); // changed under appendLock
     /** The offset after the last written message. */
     private long nextOffset; // guarded by appendLock
@@ -740,6 +742,7 @@ public final class PartitionLog implements AutoCloseable {
             }
         } finally {
             closed = true;
+            producers.clear();
             closeSegments();
         }
         // A compaction stops at the closed files. Afterwards nobody creates files here, so they can be deleted.
