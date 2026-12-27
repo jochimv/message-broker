@@ -1,5 +1,6 @@
 package broker.handler;
 
+import broker.group.TopicPartition;
 import broker.log.OffsetOutOfRangeException;
 import broker.log.PartitionLog;
 import broker.protocol.ErrorCode;
@@ -16,7 +17,9 @@ import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
 import java.nio.channels.ClosedChannelException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 /** Returns stored messages, waiting for new ones if there are not enough yet. */
@@ -43,24 +46,44 @@ public final class FetchHandler {
         int maxBytes = Math.clamp(request.maxBytes(), 0, MAX_RESPONSE_BYTES);
         int minBytes = Math.min(request.minBytes(), maxBytes);
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(request.maxWaitMillis());
-        while (true) {
-            long seen = signal.current();
-            memory.close(); // what the previous pass read is not needed any more
-            Reader reader = new Reader(minBytes, maxBytes, request.onlyCommitted(), memory);
-            FetchResponse response = new FetchResponse(ErrorCode.NONE, reader.readAll(request.topics()));
-            long nanosLeft = deadline - System.nanoTime();
-            // Waiting for more messages is pointless if there is no memory for them.
-            boolean outOfMemory = reader.memoryRanShort && reader.total > 0;
-            if (reader.total >= minBytes || reader.failed || outOfMemory || nanosLeft <= 0) {
-                return response;
+        AppendSignal.Listener listener = null; // most requests find messages at once and never need it
+        try {
+            while (true) {
+                memory.close(); // what the previous pass read is not needed any more
+                Reader reader = new Reader(minBytes, maxBytes, request.onlyCommitted(), memory);
+                FetchResponse response = new FetchResponse(ErrorCode.NONE, reader.readAll(request.topics()));
+                long nanosLeft = deadline - System.nanoTime();
+                // Waiting for more messages is pointless if there is no memory for them.
+                boolean outOfMemory = reader.memoryRanShort && reader.total > 0;
+                if (reader.total >= minBytes || reader.failed || outOfMemory || nanosLeft <= 0) {
+                    return response;
+                }
+                if (listener == null) {
+                    listener = signal.listen(partitions(request)); // and then look again
+                    continue;
+                }
+                try {
+                    listener.await(nanosLeft);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return response;
+                }
             }
-            try {
-                signal.await(seen, nanosLeft);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return response;
+        } finally {
+            if (listener != null) {
+                listener.close();
             }
         }
+    }
+
+    private static Set<TopicPartition> partitions(FetchRequest request) {
+        Set<TopicPartition> partitions = new HashSet<>();
+        for (TopicFetch topic : request.topics()) {
+            for (PartitionFetch partition : topic.partitions()) {
+                partitions.add(new TopicPartition(topic.name(), partition.index()));
+            }
+        }
+        return partitions;
     }
 
     /** One pass over the requested partitions, sharing one size limit. */

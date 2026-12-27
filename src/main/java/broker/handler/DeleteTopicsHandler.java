@@ -1,6 +1,7 @@
 package broker.handler;
 
 import broker.group.OffsetStore;
+import broker.group.TopicPartition;
 import broker.protocol.DeleteTopicsRequest;
 import broker.protocol.DeleteTopicsResponse;
 import broker.protocol.DeleteTopicsResponse.TopicResult;
@@ -50,7 +51,9 @@ public final class DeleteTopicsHandler {
             if (topic == null) {
                 return ErrorCode.UNKNOWN_TOPIC_OR_PARTITION;
             }
-            signal.signal(); // readers that wait for messages in this topic should give up
+            for (int partition = 0; partition < topic.partitionCount(); partition++) {
+                signal.signal(new TopicPartition(name, partition)); // readers that wait for it should give up
+            }
             logs.delete(topic);
             offsets.deleteTopic(name);
             topics.finishDeletion(topic);

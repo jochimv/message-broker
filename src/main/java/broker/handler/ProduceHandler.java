@@ -85,11 +85,11 @@ public final class ProduceHandler {
             }
             TransactionalProducer producer = PartitionLog.transactionalProducer(partition.records());
             if (producer == null) {
-                return append(log, partition);
+                return append(topic, log, partition);
             }
             try (Permit permit = transactions.permitWrite(producer.id(), producer.epoch(),
                     new TopicPartition(topic, partition.index()))) {
-                return permit.error() == ErrorCode.NONE ? append(log, partition)
+                return permit.error() == ErrorCode.NONE ? append(topic, log, partition)
                         : failed(partition, permit.error(), "The producer has no such transaction");
             }
         } catch (InvalidBatchException e) {
@@ -108,10 +108,10 @@ public final class ProduceHandler {
         }
     }
 
-    private PartitionResult append(PartitionLog log, PartitionData partition)
+    private PartitionResult append(String topic, PartitionLog log, PartitionData partition)
             throws InvalidBatchException, InvalidSequenceException, IOException {
         long baseOffset = log.append(partition.records());
-        signal.signal();
+        signal.signal(new TopicPartition(topic, partition.index()));
         return new PartitionResult(partition.index(), ErrorCode.NONE, baseOffset, log.startOffset(), null);
     }
 

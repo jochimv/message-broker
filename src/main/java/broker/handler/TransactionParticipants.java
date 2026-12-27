@@ -46,7 +46,7 @@ final class TransactionParticipants implements Participants {
             }
             // Otherwise the topic was just deleted, and the messages with it.
         }
-        signal.signal(); // readers of committed messages may get further now
+        signal.signal(partition); // readers of committed messages may get further now
     }
 
     @Override
