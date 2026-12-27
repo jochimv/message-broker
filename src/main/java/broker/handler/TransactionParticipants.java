@@ -74,6 +74,7 @@ final class TransactionParticipants implements Participants {
     public void commitOffsets(String group, Map<TopicPartition, CommittedOffset> committed) throws IOException {
         Map<TopicPartition, CommittedOffset> existing = new HashMap<>(committed);
         existing.keySet().removeIf(partition -> topics.find(partition.topic()) == null);
-        GroupOffsetsHandler.commit(topics, offsets, group, existing);
+        offsets.commitPromised(group, existing);
+        GroupOffsetsHandler.forgetDeletedTopics(topics, offsets, existing.keySet());
     }
 }

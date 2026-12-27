@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import broker.util.MemoryLimit;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -13,6 +14,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -99,7 +101,8 @@ class OffsetStoreTest {
         long seed = System.nanoTime();
         Random random = new Random(seed);
         Map<String, Long> model = new HashMap<>();
-        OffsetStore store = OffsetStore.open(dir, 2000);
+        MemoryLimit memory = MemoryLimit.none();
+        OffsetStore store = OffsetStore.open(dir, 2000, memory);
         try {
             for (int i = 0; i < 1500; i++) {
                 String group = "g" + random.nextInt(3);
@@ -114,7 +117,10 @@ class OffsetStoreTest {
                 assertTrue(Files.size(dir.resolve("offsets.journal")) < 3000, "seed " + seed);
                 if (random.nextInt(100) == 0) {
                     store.close();
-                    store = OffsetStore.open(dir, 2000);
+                    long used = memory.used();
+                    memory = MemoryLimit.none();
+                    store = OffsetStore.open(dir, 2000, memory);
+                    assertEquals(used, memory.used(), "seed " + seed);
                 }
                 String readGroup = "g" + random.nextInt(3);
                 CommittedOffset found = store.find(readGroup, partition);
@@ -122,6 +128,52 @@ class OffsetStoreTest {
             }
         } finally {
             store.close();
+        }
+    }
+
+    /** Otherwise the broker could run out of memory, and then again at every start. */
+    @Test
+    void tooManyOffsetsAreRefusedButKnownOnesCanChange() throws IOException {
+        MemoryLimit memory = new MemoryLimit("offsets", 100_000);
+        String note = "x".repeat(4000);
+        try (OffsetStore store = OffsetStore.open(dir, 2000, memory)) {
+            int groups = 0;
+            while (tryCommit(store, "g" + groups, 0, 1, note)) {
+                groups++;
+                assertTrue(groups < 100);
+            }
+            assertTrue(groups >= 10, groups + " groups");
+            assertTrue(memory.used() <= 50_000, memory.used() + " bytes");
+            assertNull(store.find("g" + groups, A0));
+
+            assertTrue(tryCommit(store, "g0", 0, 2, note));
+            assertTrue(tryCommit(store, "g0", 1, 2, note)); // a known group can use more
+            int partitions = 2;
+            while (tryCommit(store, "g0", partitions, 2, note)) {
+                partitions++;
+                assertTrue(partitions < 100);
+            }
+            assertTrue(memory.used() <= 100_000, memory.used() + " bytes");
+            for (int i = 0; i < partitions; i++) {
+                assertTrue(tryCommit(store, "g0", i, 3, note));
+            }
+            store.commitPromised("promised", Map.of(A0, new CommittedOffset(4, note)));
+            assertEquals(4, store.find("promised", A0).offset());
+
+            store.delete("g0", Set.of(A0, A1)); // also makes up for the promised ones
+            assertTrue(tryCommit(store, "g0", 1, 5, "short"));
+            store.deleteTopic("a");
+            assertEquals(0, memory.used());
+        }
+    }
+
+    private static boolean tryCommit(OffsetStore store, String group, int partition, long offset, String note)
+            throws IOException {
+        try {
+            store.commit(group, Map.of(new TopicPartition("a", partition), new CommittedOffset(offset, note)));
+            return true;
+        } catch (OffsetsFullException e) {
+            return false;
         }
     }
 

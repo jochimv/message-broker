@@ -3,6 +3,7 @@ package broker.handler;
 import broker.group.CommittedOffset;
 import broker.group.GroupCoordinator;
 import broker.group.OffsetStore;
+import broker.group.OffsetsFullException;
 import broker.group.TopicPartition;
 import broker.protocol.ErrorCode;
 import broker.protocol.OffsetCommitRequest;
@@ -22,6 +23,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
 
@@ -72,18 +74,22 @@ public final class GroupOffsetsHandler {
         }
         try {
             return groups.use(request.groupId(), group -> group.commit(request.generation(), request.memberId(),
-                    request.instanceId(), () -> commit(topics, offsets, request.groupId(), valid)));
+                    request.instanceId(), () -> {
+                        offsets.commit(request.groupId(), valid);
+                        forgetDeletedTopics(topics, offsets, valid.keySet());
+                    }));
+        } catch (OffsetsFullException e) {
+            return ErrorCode.COORDINATOR_NOT_AVAILABLE; // clients try again
         } catch (IOException e) {
             LOG.log(Level.ERROR, "Cannot store the offsets of group " + LogText.of(request.groupId()), e);
             return ErrorCode.STORAGE_ERROR;
         }
     }
 
-    /** Stores offsets for topics that existed a moment ago. */
-    static void commit(TopicRegistry topics, OffsetStore offsets, String group,
-            Map<TopicPartition, CommittedOffset> valid) throws IOException {
-        offsets.commit(group, valid);
-        for (String topic : valid.keySet().stream().map(TopicPartition::topic).collect(Collectors.toSet())) {
+    /** Has to be called after storing offsets for topics that existed a moment ago. */
+    static void forgetDeletedTopics(TopicRegistry topics, OffsetStore offsets, Set<TopicPartition> stored)
+            throws IOException {
+        for (String topic : stored.stream().map(TopicPartition::topic).collect(Collectors.toSet())) {
             if (topics.find(topic) == null) {
                 // Deleted since the check, so the deletion may not have seen these offsets.
                 offsets.deleteTopic(topic);

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import broker.group.Group.JoinResult;
 import broker.group.Group.Protocol;
 import broker.protocol.ErrorCode;
+import broker.util.MemoryLimit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -26,7 +27,7 @@ class GroupCoordinatorTest {
 
     @Test
     void onlyGroupsWithoutMembersAreForgotten() throws Exception {
-        GroupCoordinator groups = new GroupCoordinator(10, GroupMemory.UNLIMITED);
+        GroupCoordinator groups = new GroupCoordinator(10, MemoryLimit.none());
         JoinResult member = join(groups, "used");
         for (int i = 0; i < 100_000; i++) {
             groups.use("unused-" + i, group -> group.commit(-1, "", null, () -> { }));
@@ -43,7 +44,7 @@ class GroupCoordinatorTest {
     /** Otherwise one client could use up all memory with groups that it invents. */
     @Test
     void membersCanOnlyUseSomeMemory() throws Exception {
-        GroupMemory memory = new GroupMemory(200_000);
+        MemoryLimit memory = new MemoryLimit("members", 200_000);
         GroupCoordinator groups = new GroupCoordinator(1000, memory);
         JoinResult known = join(groups, "known", 1000, 30_000);
         List<String> joined = new ArrayList<>();
@@ -76,7 +77,7 @@ class GroupCoordinatorTest {
 
     @Test
     void theMemoryOfFormerMembersIsFree() throws Exception {
-        GroupMemory memory = new GroupMemory(1_000_000);
+        MemoryLimit memory = new MemoryLimit("members", 1_000_000);
         GroupCoordinator groups = new GroupCoordinator(1000, memory);
         for (int i = 0; i < 100; i++) {
             JoinResult member = join(groups, "g", 1000, 30_000);
@@ -107,7 +108,7 @@ class GroupCoordinatorTest {
     /** A group that is forgotten while somebody joins it would lose this member. */
     @Test
     void joiningIsSafeWhileGroupsAreForgotten() throws Exception {
-        GroupCoordinator groups = new GroupCoordinator(1, GroupMemory.UNLIMITED); // cleans up all the time
+        GroupCoordinator groups = new GroupCoordinator(1, MemoryLimit.none()); // cleans up all the time
         AtomicBoolean done = new AtomicBoolean();
         try (ExecutorService executor = Executors.newFixedThreadPool(6)) {
             for (int t = 0; t < 2; t++) {

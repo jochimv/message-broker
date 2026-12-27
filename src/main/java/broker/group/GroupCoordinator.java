@@ -1,6 +1,6 @@
 package broker.group;
 
-import java.lang.System.Logger.Level;
+import broker.util.MemoryLimit;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -16,9 +16,7 @@ import java.util.concurrent.locks.ReentrantLock;
  */
 public final class GroupCoordinator {
     private static final int FIRST_CLEANUP = 1000;
-
     private static final long MIN_NANOS_BETWEEN_CLEANUPS = TimeUnit.SECONDS.toNanos(1);
-    private static final System.Logger LOG = System.getLogger(GroupCoordinator.class.getName());
 
     private static final class Entry {
         private final Group group;
@@ -35,17 +33,17 @@ public final class GroupCoordinator {
     }
 
     private final Map<String, Entry> groups = new ConcurrentHashMap<>();
-    private final GroupMemory memory;
+    private final MemoryLimit memory;
     private final int firstCleanup;
     private final ReentrantLock cleanupLock = new ReentrantLock();
     private volatile int nextCleanup;
     private long lastCleanupNanos = System.nanoTime() - MIN_NANOS_BETWEEN_CLEANUPS; // guarded by cleanupLock
 
     public GroupCoordinator() {
-        this(FIRST_CLEANUP, new GroupMemory(Runtime.getRuntime().maxMemory() / 8));
+        this(FIRST_CLEANUP, MemoryLimit.partOfAll("members of consumer groups", 8));
     }
 
-    GroupCoordinator(int firstCleanup, GroupMemory memory) {
+    GroupCoordinator(int firstCleanup, MemoryLimit memory) {
         this.memory = memory;
         this.firstCleanup = firstCleanup;
         this.nextCleanup = firstCleanup;
@@ -91,9 +89,7 @@ public final class GroupCoordinator {
                 return;
             }
             lastCleanupNanos = now;
-            if (memory.takeWasFull()) {
-                LOG.log(Level.WARNING, "Consumer groups use {0} bytes. That is too much for more members", memory.used());
-            }
+            memory.takeWasFull();
             for (String id : groups.keySet()) {
                 groups.computeIfPresent(id, (key, entry) -> entry.uses == 0 && entry.group.isUnused() ? null : entry);
             }

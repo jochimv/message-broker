@@ -2,6 +2,7 @@ package broker.group;
 
 import broker.log.Journal;
 import broker.log.JournalWriter;
+import broker.util.MemoryLimit;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
@@ -22,29 +23,32 @@ import java.util.concurrent.locks.ReentrantLock;
  */
 public final class OffsetStore implements AutoCloseable {
     private static final long DEFAULT_COMPACT_AFTER_BYTES = 1024 * 1024;
+    /** About how much memory these need, besides the text in them. */
+    private static final int GROUP_BYTES = 300;
+    private static final int OFFSET_BYTES = 200;
 
     private final ReentrantLock lock = new ReentrantLock();
     private final Map<String, Map<TopicPartition, CommittedOffset>> groups = new HashMap<>(); // guarded by lock
     private final Map<String, Long> lastUses = new HashMap<>(); // System.nanoTime() for each group, guarded by lock
+    private final MemoryLimit memory;
     private final Journal journal; // guarded by lock
     private final JournalWriter writer;
     private volatile boolean closed;
 
-    private OffsetStore(Journal journal) {
+    private OffsetStore(Journal journal, MemoryLimit memory) {
+        this.memory = memory;
         this.journal = journal;
         this.writer = new JournalWriter(journal, lock, this::currentEntries);
     }
 
     public static OffsetStore open(Path dataDir) throws IOException {
-        return open(dataDir, DEFAULT_COMPACT_AFTER_BYTES);
+        return open(dataDir, DEFAULT_COMPACT_AFTER_BYTES, MemoryLimit.partOfAll("committed offsets", 8));
     }
 
-    static OffsetStore open(Path dataDir, long compactAfterBytes) throws IOException {
+    static OffsetStore open(Path dataDir, long compactAfterBytes, MemoryLimit memory) throws IOException {
         Files.createDirectories(dataDir);
-        OffsetStore store = new OffsetStore(new Journal(dataDir.resolve("offsets.journal"), compactAfterBytes));
-        for (byte[] entry : store.journal.read()) {
-            store.decode(entry);
-        }
+        OffsetStore store = new OffsetStore(new Journal(dataDir.resolve("offsets.journal"), compactAfterBytes), memory);
+        store.journal.read(store::decode);
         store.journal.replace(store.currentEntries());
         return store;
     }
@@ -78,12 +82,71 @@ public final class OffsetStore implements AutoCloseable {
         }
     }
 
-    /** Stores the offsets, either all of them or none, and returns after they are on disk. */
+    /**
+     * Stores the offsets, either all of them or none, and returns after they are on disk.
+     *
+     * @throws OffsetsFullException if there is no memory for them
+     */
     public void commit(String group, Map<TopicPartition, CommittedOffset> offsets) throws IOException {
         if (offsets.isEmpty()) {
             return;
         }
+        requireRoom(group, offsets);
         writer.add(encode(group, offsets), () -> apply(group, offsets));
+    }
+
+    /** Stores offsets even if there are too many. This is for the ones that somebody was already promised. */
+    public void commitPromised(String group, Map<TopicPartition, CommittedOffset> offsets) throws IOException {
+        if (!offsets.isEmpty()) {
+            writer.add(encode(group, offsets), () -> apply(group, offsets));
+        }
+    }
+
+    private void requireRoom(String group, Map<TopicPartition, CommittedOffset> offsets) throws OffsetsFullException {
+        lock.lock();
+        try {
+            if (!memory.hasRoom(growth(group, offsets), !groups.containsKey(group))) {
+                throw new OffsetsFullException();
+            }
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Returns how much more memory is needed after adding these offsets. */
+    private long growth(String group, Map<TopicPartition, CommittedOffset> added) {
+        Map<TopicPartition, CommittedOffset> known = groups.get(group);
+        long bytes = known == null ? sizeOf(group) : 0;
+        for (Map.Entry<TopicPartition, CommittedOffset> entry : added.entrySet()) {
+            CommittedOffset before = known == null ? null : known.get(entry.getKey());
+            bytes += sizeOf(entry.getKey(), entry.getValue()) - (before == null ? 0 : sizeOf(entry.getKey(), before));
+        }
+        return bytes;
+    }
+
+    private static long sizeOf(String group) {
+        return GROUP_BYTES + group.length();
+    }
+
+    private static long sizeOf(TopicPartition partition, CommittedOffset offset) {
+        return OFFSET_BYTES + partition.topic().length() + (offset.metadata() == null ? 0 : offset.metadata().length());
+    }
+
+    /** Returns the size of a group with all its offsets. */
+    private static long sizeOf(String group, Map<TopicPartition, CommittedOffset> offsets) {
+        long bytes = sizeOf(group);
+        for (Map.Entry<TopicPartition, CommittedOffset> entry : offsets.entrySet()) {
+            bytes += sizeOf(entry.getKey(), entry.getValue());
+        }
+        return bytes;
+    }
+
+    private void countAgain() {
+        long bytes = 0;
+        for (Map.Entry<String, Map<TopicPartition, CommittedOffset>> group : groups.entrySet()) {
+            bytes += sizeOf(group.getKey(), group.getValue());
+        }
+        memory.change(bytes - memory.used());
     }
 
     /** Forgets the offsets of all groups for this topic, and returns after that is on disk. */
@@ -98,6 +161,7 @@ public final class OffsetStore implements AutoCloseable {
             if (changed) {
                 groups.values().removeIf(Map::isEmpty);
                 lastUses.keySet().retainAll(groups.keySet());
+                countAgain();
                 journal.replace(currentEntries());
             }
         } finally {
@@ -131,6 +195,7 @@ public final class OffsetStore implements AutoCloseable {
                     groups.remove(group);
                     lastUses.remove(group);
                 }
+                countAgain();
                 journal.replace(currentEntries());
             }
         } finally {
@@ -163,9 +228,13 @@ public final class OffsetStore implements AutoCloseable {
 
     private void apply(String group, Map<TopicPartition, CommittedOffset> offsets) {
         if (offsets.isEmpty()) {
-            groups.remove(group);
+            Map<TopicPartition, CommittedOffset> removed = groups.remove(group);
             lastUses.remove(group);
+            if (removed != null) {
+                memory.change(-sizeOf(group, removed));
+            }
         } else {
+            memory.change(growth(group, offsets));
             groups.computeIfAbsent(group, g -> new HashMap<>()).putAll(offsets);
             lastUses.put(group, System.nanoTime());
         }

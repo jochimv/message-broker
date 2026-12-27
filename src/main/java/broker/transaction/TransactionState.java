@@ -24,6 +24,9 @@ import java.util.Set;
 record TransactionState(long producerId, short producerEpoch, int timeoutMillis, Phase phase,
         Set<TopicPartition> partitions, Map<String, Map<TopicPartition, CommittedOffset>> offsets) {
 
+    private static final int STATE_BYTES = 1000;
+    private static final int ITEM_BYTES = 200;
+
     /** The order is part of the file format. */
     enum Phase {
         /** There was no transaction yet with this epoch. */
@@ -71,6 +74,22 @@ record TransactionState(long producerId, short producerEpoch, int timeoutMillis,
     TransactionState finished() {
         return new TransactionState(producerId, producerEpoch, timeoutMillis,
                 phase == Phase.COMMITTING ? Phase.COMMITTED : Phase.ABORTED, Set.of(), Map.of());
+    }
+
+    /** About how much memory it needs, besides its transactional ID. */
+    long bytes() {
+        long bytes = STATE_BYTES;
+        for (TopicPartition partition : partitions) {
+            bytes += ITEM_BYTES + partition.topic().length();
+        }
+        for (Map.Entry<String, Map<TopicPartition, CommittedOffset>> group : offsets.entrySet()) {
+            bytes += ITEM_BYTES + group.getKey().length();
+            for (Map.Entry<TopicPartition, CommittedOffset> offset : group.getValue().entrySet()) {
+                String metadata = offset.getValue().metadata();
+                bytes += ITEM_BYTES + offset.getKey().topic().length() + (metadata == null ? 0 : metadata.length());
+            }
+        }
+        return bytes;
     }
 
     byte[] encode(String transactionalId) {

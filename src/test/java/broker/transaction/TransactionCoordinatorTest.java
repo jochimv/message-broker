@@ -2,6 +2,8 @@ package broker.transaction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import broker.group.CommittedOffset;
 import broker.group.TopicPartition;
@@ -10,6 +12,7 @@ import broker.log.ProducerIds;
 import broker.protocol.ErrorCode;
 import broker.transaction.TransactionCoordinator.InitResult;
 import broker.transaction.TransactionCoordinator.Permit;
+import broker.util.MemoryLimit;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -291,6 +294,43 @@ class TransactionCoordinatorTest {
         }
         coordinator.checkDeadlines(System.nanoTime() + TimeUnit.SECONDS.toNanos(11));
         assertEquals(ErrorCode.NONE, permit(p, A));
+    }
+
+    /** Otherwise the broker could run out of memory, and then again at every start. */
+    @Test
+    void tooManyProgramsAreRefusedButKnownOnesGoOn() throws IOException {
+        coordinator.close();
+        MemoryLimit memory = new MemoryLimit("programs", 100_000);
+        coordinator = TransactionCoordinator.open(dir, ids, recorder, EXPIRATION_MILLIS, memory);
+        InitResult known = init();
+        int others = 0;
+        while (coordinator.init("p" + others, TIMEOUT_MILLIS).error() == ErrorCode.NONE) {
+            others++;
+            assertTrue(others < 1000);
+        }
+        assertTrue(others >= 20, others + " programs");
+        assertTrue(memory.used() <= 50_000, memory.used() + " bytes");
+        assertEquals(ErrorCode.COORDINATOR_NOT_AVAILABLE, coordinator.init("new", TIMEOUT_MILLIS).error());
+        assertNull(coordinator.find("new"));
+
+        long before = memory.used();
+        assertEquals(ErrorCode.NONE, add(known, A));
+        String note = "x".repeat(60_000);
+        assertEquals(ErrorCode.COORDINATOR_NOT_AVAILABLE, coordinator.addOffsets("t", known.producerId(),
+                known.producerEpoch(), "g", Map.of(A, new CommittedOffset(1, note))));
+        assertEquals(ErrorCode.NONE, addOffset(known, 5));
+        assertTrue(memory.used() > before);
+        assertEquals(ErrorCode.NONE, end(known, true));
+        assertEquals(before, memory.used());
+        assertEquals(ErrorCode.NONE, init().error());
+
+        coordinator.close();
+        MemoryLimit again = new MemoryLimit("programs", 100_000);
+        coordinator = TransactionCoordinator.open(dir, ids, recorder, EXPIRATION_MILLIS, again);
+        assertEquals(before, again.used());
+        coordinator.checkDeadlines(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(EXPIRATION_MILLIS + 1000));
+        assertEquals(0, again.used());
+        assertEquals(ErrorCode.NONE, coordinator.init("new", TIMEOUT_MILLIS).error());
     }
 
     private InitResult init() {

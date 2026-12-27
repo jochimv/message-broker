@@ -1,5 +1,7 @@
 package broker.log;
 
+import java.io.BufferedInputStream;
+import java.io.DataInputStream;
 import java.io.IOException;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
@@ -9,7 +11,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.zip.CRC32C;
 
@@ -35,6 +36,10 @@ public final class Journal implements AutoCloseable {
         List<byte[]> get();
     }
 
+    public interface EntryReader {
+        void accept(byte[] content) throws IOException;
+    }
+
     /** @param compactAfterBytes a smaller file is never replaced */
     public Journal(Path file, long compactAfterBytes) {
         this.file = file;
@@ -44,34 +49,33 @@ public final class Journal implements AutoCloseable {
     /**
      * Reads all entries. A crash can leave a half-written one at the end, which was never confirmed. Reading stops
      * at the first damaged entry. Call {@link #replace} afterwards, before adding entries.
+     *
+     * @param reader gets one entry after the other, because the whole file may not fit in memory
      */
-    public List<byte[]> read() throws IOException {
-        List<byte[]> entries = new ArrayList<>();
+    public void read(EntryReader reader) throws IOException {
         if (Files.notExists(file)) {
-            return entries;
+            return;
         }
-        ByteBuffer data = ByteBuffer.wrap(Files.readAllBytes(file));
-        while (data.remaining() >= ENTRY_HEADER_BYTES) {
-            int start = data.position();
-            int length = data.getInt();
-            int crc = data.getInt();
-            if (length < 0 || length > data.remaining()) {
-                data.position(start);
-                break;
+        long remaining = Files.size(file);
+        try (DataInputStream in = new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))) {
+            while (remaining >= ENTRY_HEADER_BYTES) {
+                int length = in.readInt();
+                int crc = in.readInt();
+                if (length < 0 || length > remaining - ENTRY_HEADER_BYTES) {
+                    break;
+                }
+                byte[] content = new byte[length];
+                in.readFully(content);
+                if (crc != crcOf(content)) {
+                    break;
+                }
+                reader.accept(content);
+                remaining -= ENTRY_HEADER_BYTES + length;
             }
-            byte[] content = new byte[length];
-            data.get(content);
-            if (crc != crcOf(content)) {
-                data.position(start);
-                break;
-            }
-            entries.add(content);
         }
-        if (data.hasRemaining()) {
-            LOG.log(Level.WARNING, "Ignoring " + data.remaining() + " damaged or incomplete bytes at the end of "
-                    + file);
+        if (remaining > 0) {
+            LOG.log(Level.WARNING, "Ignoring " + remaining + " damaged or incomplete bytes at the end of " + file);
         }
-        return entries;
     }
 
     /** Adds an entry and returns after it is on disk. */

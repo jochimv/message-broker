@@ -1,6 +1,7 @@
 package broker.group;
 
 import broker.protocol.ErrorCode;
+import broker.util.MemoryLimit;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -169,7 +170,7 @@ public final class Group {
         }
     }
 
-    private final GroupMemory memory;
+    private final MemoryLimit memory;
     private final int nameLength;
     private final ReentrantLock lock = new ReentrantLock();
     private final Condition changed = lock.newCondition();
@@ -185,7 +186,7 @@ public final class Group {
     private long rebalanceDeadline;
     private long countedBytes;
 
-    Group(String name, GroupMemory memory) {
+    Group(String name, MemoryLimit memory) {
         this.nameLength = name.length();
         this.memory = memory;
     }
@@ -213,7 +214,7 @@ public final class Group {
 
     private boolean hasRoomFor(Member known, List<Protocol> protocols) {
         long more = sizeOf(protocols) - (known == null ? -MEMBER_BYTES : sizeOf(known.protocols));
-        return more <= 0 || memory.hasRoom(more, known == null);
+        return memory.hasRoom(more, known == null);
     }
 
     /**

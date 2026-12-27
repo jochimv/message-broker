@@ -161,8 +161,9 @@ class JournalWriterTest {
     }
 
     private List<String> stored() throws IOException {
-        return new Journal(dir.resolve("test.journal"), 0).read().stream()
-                .map(entry -> new String(entry, StandardCharsets.UTF_8)).toList();
+        List<String> entries = new ArrayList<>();
+        new Journal(dir.resolve("test.journal"), 0).read(entry -> entries.add(new String(entry, StandardCharsets.UTF_8)));
+        return entries;
     }
 
     private static byte[] bytes(String entry) {

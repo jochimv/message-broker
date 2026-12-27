@@ -9,6 +9,7 @@ import broker.protocol.ErrorCode;
 import broker.transaction.TransactionState.Phase;
 import broker.util.Background;
 import broker.util.LogText;
+import broker.util.MemoryLimit;
 import java.io.IOException;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
@@ -64,6 +65,7 @@ public final class TransactionCoordinator implements AutoCloseable {
         }
     }
 
+    private final MemoryLimit memory;
     private final Participants participants;
     private final ProducerIds producerIds;
     private final long expirationNanos;
@@ -75,7 +77,8 @@ public final class TransactionCoordinator implements AutoCloseable {
     private volatile boolean closed;
 
     private TransactionCoordinator(Journal journal, ProducerIds producerIds, Participants participants,
-            long expirationNanos) {
+            long expirationNanos, MemoryLimit memory) {
+        this.memory = memory;
         this.expirationNanos = expirationNanos;
         this.journal = journal;
         this.writer = new JournalWriter(journal, journalLock, this::currentEntries);
@@ -90,14 +93,20 @@ public final class TransactionCoordinator implements AutoCloseable {
      */
     public static TransactionCoordinator open(Path dataDir, ProducerIds producerIds, Participants participants,
             long expirationMillis) throws IOException {
+        return open(dataDir, producerIds, participants, expirationMillis,
+                MemoryLimit.partOfAll("transactions and their programs", 8));
+    }
+
+    static TransactionCoordinator open(Path dataDir, ProducerIds producerIds, Participants participants,
+            long expirationMillis, MemoryLimit memory) throws IOException {
         Journal journal = new Journal(dataDir.resolve("transactions.journal"), COMPACT_AFTER_BYTES);
         TransactionCoordinator coordinator = new TransactionCoordinator(journal, producerIds, participants,
-                TimeUnit.MILLISECONDS.toNanos(expirationMillis));
-        for (byte[] content : journal.read()) {
+                TimeUnit.MILLISECONDS.toNanos(expirationMillis), memory);
+        journal.read(content -> {
             Map.Entry<String, TransactionState> stored = TransactionState.decode(content);
             Entry entry = coordinator.byTransactionalId.computeIfAbsent(stored.getKey(), Entry::new);
-            entry.state = stored.getValue();
-        }
+            coordinator.change(entry, stored.getValue());
+        });
         long now = System.nanoTime();
         for (Entry entry : coordinator.byTransactionalId.values()) {
             coordinator.byProducerId.put(entry.state.producerId(), entry);
@@ -133,6 +142,9 @@ public final class TransactionCoordinator implements AutoCloseable {
             TransactionState started = old == null || old.producerEpoch() >= LAST_EPOCH
                     ? TransactionState.start(producerIds.next(), (short) 0, timeoutMillis)
                     : TransactionState.start(old.producerId(), (short) (old.producerEpoch() + 1), timeoutMillis);
+            if (old == null && !memory.hasRoom(sizeOf(entry, started), true)) {
+                return InitResult.failed(ErrorCode.COORDINATOR_NOT_AVAILABLE); // clients try again
+            }
             save(entry, started);
             entry.deadline = System.nanoTime() + expirationNanos;
             if (old != null && old.producerId() != started.producerId()) {
@@ -143,6 +155,9 @@ public final class TransactionCoordinator implements AutoCloseable {
         } catch (IOException e) {
             return InitResult.failed(tryAgain(entry, e));
         } finally {
+            if (entry.state == null) {
+                byTransactionalId.remove(transactionalId, entry); // it could not be stored
+            }
             entry.lock.unlock();
         }
     }
@@ -154,7 +169,7 @@ public final class TransactionCoordinator implements AutoCloseable {
             if (byTransactionalId.get(transactionalId) == entry) {
                 return entry;
             }
-            entry.lock.unlock(); // it was forgotten while we waited for the lock
+            entry.lock.unlock(); // it was removed while we waited for the lock
         }
     }
 
@@ -166,13 +181,17 @@ public final class TransactionCoordinator implements AutoCloseable {
             if (state.isDecided()) {
                 return ErrorCode.CONCURRENT_TRANSACTIONS; // the client tries again
             }
+            TransactionState changed = state.withPartitions(partitions);
+            if (!hasRoom(entry, changed)) {
+                return ErrorCode.COORDINATOR_NOT_AVAILABLE;
+            }
             if (state.phase() != Phase.ONGOING) {
                 entry.deadline = System.nanoTime() + timeoutNanos(state);
                 entry.startMillis = System.currentTimeMillis();
             } else if (state.partitions().containsAll(partitions)) {
                 return ErrorCode.NONE;
             }
-            save(entry, state.withPartitions(partitions));
+            save(entry, changed);
             return ErrorCode.NONE;
         });
     }
@@ -184,7 +203,11 @@ public final class TransactionCoordinator implements AutoCloseable {
             if (entry.state.phase() != Phase.ONGOING) {
                 return ErrorCode.INVALID_TXN_STATE;
             }
-            save(entry, entry.state.withOffsets(group, offsets));
+            TransactionState changed = entry.state.withOffsets(group, offsets);
+            if (!hasRoom(entry, changed)) {
+                return ErrorCode.COORDINATOR_NOT_AVAILABLE;
+            }
+            save(entry, changed);
             return ErrorCode.NONE;
         });
     }
@@ -316,14 +339,28 @@ public final class TransactionCoordinator implements AutoCloseable {
         byTransactionalId.remove(entry.transactionalId, entry);
         journalLock.lock();
         try {
-            entry.state = null;
+            change(entry, null);
         } finally {
             journalLock.unlock();
         }
     }
 
     private void save(Entry entry, TransactionState state) throws IOException {
-        writer.add(state.encode(entry.transactionalId), () -> entry.state = state);
+        writer.add(state.encode(entry.transactionalId), () -> change(entry, state));
+    }
+
+    /** Called with the lock of the journal. */
+    private void change(Entry entry, TransactionState state) {
+        memory.change(sizeOf(entry, state) - sizeOf(entry, entry.state));
+        entry.state = state;
+    }
+
+    private static long sizeOf(Entry entry, TransactionState state) {
+        return state == null ? 0 : entry.transactionalId.length() + state.bytes();
+    }
+
+    private boolean hasRoom(Entry entry, TransactionState changed) {
+        return memory.hasRoom(changed.bytes() - entry.state.bytes(), false);
     }
 
     private List<byte[]> currentEntries() {

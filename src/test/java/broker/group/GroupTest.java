@@ -10,6 +10,7 @@ import broker.group.Group.JoinResult;
 import broker.group.Group.Protocol;
 import broker.group.Group.SyncResult;
 import broker.protocol.ErrorCode;
+import broker.util.MemoryLimit;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -30,7 +31,7 @@ import org.junit.jupiter.api.Timeout;
 class GroupTest {
     private static final int LONG = 30_000;
 
-    private final Group group = new Group("g", GroupMemory.UNLIMITED);
+    private final Group group = new Group("g", MemoryLimit.none());
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
     @AfterEach
