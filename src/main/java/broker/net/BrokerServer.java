@@ -78,10 +78,12 @@ public final class BrokerServer implements AutoCloseable {
 
     /** Starts answering requests. */
     public void start(RequestRouter router) {
+        // Created only once: without memory for it, the thread would end, and nobody could connect any more.
+        Runnable accept = () -> accept(router);
         // A platform thread, because virtual threads alone would not keep the process running.
         Thread.ofPlatform().name("acceptor").start(() -> {
             while (!listener.isClosed()) {
-                Background.survive("acceptor", () -> accept(router));
+                Background.survive("acceptor", accept);
             }
         });
         Background.repeat("connection-limits", CHECK_MILLIS, listener::isClosed, this::closeOverdue);
