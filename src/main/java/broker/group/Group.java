@@ -4,8 +4,8 @@ import broker.protocol.ErrorCode;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -87,6 +87,14 @@ public final class Group {
         void run() throws IOException;
     }
 
+    /** A new member has to join with its reserved ID within this time. */
+    private static final long RESERVED_NANOS = TimeUnit.SECONDS.toNanos(30);
+    /** About how much memory these need, besides the data from the client. */
+    private static final int GROUP_BYTES = 1000;
+    private static final int MEMBER_BYTES = 1000;
+    private static final int PROTOCOL_BYTES = 100;
+    private static final int RESERVED_ID_BYTES = 500;
+
     private static final class Member {
         private final String id;
         private final String instanceId; // null without a fixed name
@@ -113,6 +121,11 @@ public final class Group {
             rebalanceNanos = TimeUnit.MILLISECONDS.toNanos(rebalanceTimeoutMillis);
             protocols = newProtocols;
             touch(now);
+        }
+
+        long bytes() {
+            return MEMBER_BYTES + id.length() + clientId.length() + (instanceId == null ? 0 : instanceId.length())
+                    + sizeOf(protocols) + assignment.length;
         }
 
         void touch(long now) {
@@ -156,18 +169,52 @@ public final class Group {
         }
     }
 
+    private final GroupMemory memory;
+    private final int nameLength;
     private final ReentrantLock lock = new ReentrantLock();
     private final Condition changed = lock.newCondition();
     // Everything below is guarded by the lock.
     private final Map<String, Member> members = new LinkedHashMap<>();
-    /** Member IDs that were given out but not used yet, with the time they expire. */
-    private final Map<String, Long> reservedIds = new HashMap<>();
+    /** Member IDs that were given out but not used yet, with the time they expire. The oldest comes first. */
+    private final Map<String, Long> reservedIds = new LinkedHashMap<>();
     private State state = State.EMPTY;
     private int generation;
     private String protocolType = "";
     private String protocolName = "";
     private String leaderId = "";
     private long rebalanceDeadline;
+    private long countedBytes;
+
+    Group(String name, GroupMemory memory) {
+        this.nameLength = name.length();
+        this.memory = memory;
+    }
+
+    private void unlock() {
+        countMemory();
+        lock.unlock();
+    }
+
+    private void countMemory() {
+        long bytes = (long) reservedIds.size() * RESERVED_ID_BYTES;
+        for (Member member : members.values()) {
+            bytes += member.bytes();
+        }
+        bytes += bytes == 0 ? 0 : GROUP_BYTES + nameLength;
+        if (bytes != countedBytes) {
+            memory.change(bytes - countedBytes);
+            countedBytes = bytes;
+        }
+    }
+
+    private static long sizeOf(List<Protocol> protocols) {
+        return protocols.stream().mapToLong(protocol -> PROTOCOL_BYTES + protocol.metadata().length).sum();
+    }
+
+    private boolean hasRoomFor(Member known, List<Protocol> protocols) {
+        long more = sizeOf(protocols) - (known == null ? -MEMBER_BYTES : sizeOf(known.protocols));
+        return more <= 0 || memory.hasRoom(more, known == null);
+    }
 
     /**
      * Joins the group and waits until the round is complete.
@@ -187,11 +234,14 @@ public final class Group {
             long sessionNanos = TimeUnit.MILLISECONDS.toNanos(sessionTimeoutMillis);
             String id = memberId;
             Member predecessor = null;
+            if (!hasRoomFor(id.isEmpty() ? findInstance(instanceId) : members.get(id), protocols)) {
+                return JoinResult.failed(ErrorCode.COORDINATOR_NOT_AVAILABLE, id); // clients try again
+            }
             if (id.isEmpty()) {
                 id = clientId + "-" + UUID.randomUUID();
                 predecessor = findInstance(instanceId);
                 if (reserveId && instanceId == null) {
-                    reservedIds.put(id, now + sessionNanos);
+                    reservedIds.put(id, now + RESERVED_NANOS);
                     return JoinResult.failed(ErrorCode.MEMBER_ID_REQUIRED, id);
                 }
             } else if (instanceId != null || reservedIds.remove(id) == null) {
@@ -239,7 +289,7 @@ public final class Group {
             }
             return member.joinResult;
         } finally {
-            lock.unlock();
+            unlock();
         }
     }
 
@@ -259,6 +309,9 @@ public final class Group {
             Member member = members.get(memberId);
             member.touch(now);
             if (state == State.SYNCING && memberId.equals(leaderId)) {
+                if (!memory.hasRoom(assignments.values().stream().mapToLong(bytes -> bytes.length).sum(), false)) {
+                    return SyncResult.failed(ErrorCode.COORDINATOR_NOT_AVAILABLE);
+                }
                 for (Member each : members.values()) {
                     each.assignment = assignments.getOrDefault(each.id, new byte[0]);
                     each.touch(now);
@@ -283,7 +336,7 @@ public final class Group {
             }
             return new SyncResult(ErrorCode.NONE, member.assignment);
         } finally {
-            lock.unlock();
+            unlock();
         }
     }
 
@@ -299,7 +352,7 @@ public final class Group {
             }
             return check(memberGeneration, memberId, instanceId);
         } finally {
-            lock.unlock();
+            unlock();
         }
     }
 
@@ -321,7 +374,7 @@ public final class Group {
             remove(id, now);
             return ErrorCode.NONE;
         } finally {
-            lock.unlock();
+            unlock();
         }
     }
 
@@ -355,7 +408,7 @@ public final class Group {
             action.run();
             return ErrorCode.NONE;
         } finally {
-            lock.unlock();
+            unlock();
         }
     }
 
@@ -370,7 +423,7 @@ public final class Group {
             action.run();
             return ErrorCode.NONE;
         } finally {
-            lock.unlock();
+            unlock();
         }
     }
 
@@ -396,7 +449,7 @@ public final class Group {
             action.run(topics);
             return ErrorCode.NONE;
         } finally {
-            lock.unlock();
+            unlock();
         }
     }
 
@@ -407,7 +460,7 @@ public final class Group {
             removeExpired(System.nanoTime());
             return members.isEmpty() && reservedIds.isEmpty();
         } finally {
-            lock.unlock();
+            unlock();
         }
     }
 
@@ -421,7 +474,7 @@ public final class Group {
                             agreed ? member.metadataFor(protocolName) : new byte[0], member.assignment))
                     .toList());
         } finally {
-            lock.unlock();
+            unlock();
         }
     }
 
@@ -540,7 +593,10 @@ public final class Group {
     }
 
     private void removeExpired(long now) {
-        reservedIds.values().removeIf(deadline -> now - deadline >= 0);
+        Iterator<Long> deadlines = reservedIds.values().iterator();
+        while (deadlines.hasNext() && now - deadlines.next() >= 0) {
+            deadlines.remove();
+        }
         if (state == State.JOINING && now - rebalanceDeadline >= 0) {
             members.values().removeIf(member -> !member.joined);
             completeRound(now);
@@ -574,6 +630,7 @@ public final class Group {
     }
 
     private void waitForChangeOrDeadline() throws InterruptedException {
+        countMemory(); // others get the lock while this one waits
         long now = System.nanoTime();
         long nanos = state == State.JOINING ? rebalanceDeadline - now : Long.MAX_VALUE;
         for (Member member : members.values()) {
