@@ -169,7 +169,8 @@ class ConnectionLimitsTest {
     }
 
     private void start(Security security, int idleMillis) throws IOException {
-        server = BrokerServer.bind("127.0.0.1", 0, new ConnectionLimits(1000, 10, idleMillis, LOGIN_MILLIS, maxPerAddress),
+        server = BrokerServer.bind("127.0.0.1", 0, new ConnectionLimits(1000, 10, idleMillis, LOGIN_MILLIS, maxPerAddress,
+                ConnectionLimits.NO_LIMIT),
                 security);
         server.start(new RequestRouter(new BrokerIdentity(0, "localhost", server.port()), stores, Retention.FOREVER));
     }

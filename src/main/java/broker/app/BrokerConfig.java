@@ -44,6 +44,7 @@ public record BrokerConfig(String listenHost, int listenPort, String advertisedH
     private static final String MAX_REQUEST_BYTES = "request.max.bytes";
     private static final String MAX_CONNECTIONS = "connections.max";
     private static final String MAX_PER_ADDRESS = "connections.max.per.address";
+    private static final String MAX_CLIENT_BYTES = "client.max.bytes.per.second";
     private static final String MAX_IDLE = "connections.max.idle.ms";
     private static final String MAX_LOGIN = "connections.max.login.ms";
     private static final String ADVERTISED_HOST = "advertised.host";
@@ -65,9 +66,10 @@ public record BrokerConfig(String listenHost, int listenPort, String advertisedH
     private static final String METRICS_HOST = "metrics.host";
     private static final String METRICS_PORT = "metrics.port";
     private static final Set<String> NAMES = Set.of(LISTEN_HOST, LISTEN_PORT, ADVERTISED_HOST, ADVERTISED_PORT,
-            DATA_DIR, MIN_FREE_DISK, MAX_SEGMENT_BYTES, FLUSH, FLUSH_INTERVAL, RETENTION_AGE, RETENTION_BYTES, RETENTION_CHECK,
-            MAX_LOGIN, MAX_REQUEST_BYTES, MAX_CONNECTIONS, MAX_PER_ADDRESS, MAX_IDLE, TRANSACTIONAL_ID_EXPIRATION, TLS_KEY_STORE,
-            TLS_PASSWORD, USERS_FILE, PERMISSIONS_FILE, METRICS_HOST, METRICS_PORT, OFFSETS_RETENTION);
+            DATA_DIR, MIN_FREE_DISK, MAX_SEGMENT_BYTES, FLUSH, FLUSH_INTERVAL, RETENTION_AGE,
+            RETENTION_BYTES, RETENTION_CHECK,
+            MAX_LOGIN, MAX_REQUEST_BYTES, MAX_CONNECTIONS, MAX_PER_ADDRESS, MAX_CLIENT_BYTES, MAX_IDLE,
+            TRANSACTIONAL_ID_EXPIRATION, TLS_KEY_STORE, TLS_PASSWORD, USERS_FILE, PERMISSIONS_FILE, METRICS_HOST, METRICS_PORT, OFFSETS_RETENTION);
     private static final String CONFIG_ARGUMENT = "config";
 
     /** @throws IllegalArgumentException if a setting is unknown or has an invalid value */
@@ -122,7 +124,8 @@ public record BrokerConfig(String listenHost, int listenPort, String advertisedH
                         intSetting(settings, MAX_CONNECTIONS, 10_000, 1, Integer.MAX_VALUE),
                         intSetting(settings, MAX_IDLE, 10 * 60 * 1000, 1, Integer.MAX_VALUE),
                         intSetting(settings, MAX_LOGIN, ConnectionLimits.DEFAULT_LOGIN_MILLIS, 1, Integer.MAX_VALUE),
-                        intSetting(settings, MAX_PER_ADDRESS, Integer.MAX_VALUE, 1, Integer.MAX_VALUE)),
+                        intSetting(settings, MAX_PER_ADDRESS, Integer.MAX_VALUE, 1, Integer.MAX_VALUE),
+                        longSetting(settings, MAX_CLIENT_BYTES, ConnectionLimits.NO_LIMIT, 1, Long.MAX_VALUE)),
                 keyStoreSetting(settings),
                 settings.containsKey(USERS_FILE) ? Path.of(settings.getProperty(USERS_FILE)) : null,
                 settings.containsKey(PERMISSIONS_FILE) ? Path.of(settings.getProperty(PERMISSIONS_FILE)) : null,

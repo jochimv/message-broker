@@ -70,6 +70,11 @@ public final class Login {
         return users == null || exchange != null && exchange.user() != null;
     }
 
+    /** Returns the name of the user, or null without a login. */
+    public String user() {
+        return exchange == null ? null : exchange.user();
+    }
+
     /** Whether the connection has to be closed after the answer. */
     public boolean hasFailed() {
         return failed;

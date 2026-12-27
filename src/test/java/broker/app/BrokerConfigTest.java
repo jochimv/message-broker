@@ -66,7 +66,7 @@ class BrokerConfigTest {
     @ValueSource(strings = {"listen.port=1", "--listen.port", "--listen.prot=1", "--listen.port=x",
             "--listen.port=65536", "--listen.port=-1", "--request.max.bytes=0",
             "--segment.max.bytes=0", "--flush=never", "--flush.interval.ms=0", "--retention.ms=0", "--retention.bytes=-1", "--retention.check.interval.ms=0", "--connections.max=0", "--connections.max.idle.ms=0",
-            "--transactional.id.expiration.ms=0", "--metrics.port=-1", "--offsets.retention.ms=0", "--tls.keystore=x", "--tls.keystore.password=x", "--permissions.file=x", "--disk.min.free.bytes=-1"})
+            "--transactional.id.expiration.ms=0", "--metrics.port=-1", "--offsets.retention.ms=0", "--tls.keystore=x", "--tls.keystore.password=x", "--permissions.file=x", "--disk.min.free.bytes=-1", "--client.max.bytes.per.second=0"})
     void badArgumentsAreRejected(String argument) {
         assertThrows(IllegalArgumentException.class, () -> BrokerConfig.load(argument));
     }

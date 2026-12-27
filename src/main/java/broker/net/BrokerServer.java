@@ -20,6 +20,7 @@ import java.net.Socket;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import javax.net.ssl.SSLException;
 
 /** Accepts connections and serves each one on its own virtual thread. */
@@ -47,6 +48,7 @@ public final class BrokerServer implements AutoCloseable {
     private final RequestMemory requestMemory = new RequestMemory(Runtime.getRuntime().maxMemory() / 4);
     private final ResponseMemory responseMemory = new ResponseMemory(Runtime.getRuntime().maxMemory() / 4);
     private final Traffic traffic = new Traffic();
+    private final TrafficLimit trafficLimit;
     private final Set<Connection> connections = ConcurrentHashMap.newKeySet();
     /** The connections that did not log in or agree on encryption yet. */
     private final Set<Connection> strangers = ConcurrentHashMap.newKeySet();
@@ -57,6 +59,7 @@ public final class BrokerServer implements AutoCloseable {
         this.listener = listener;
         this.limits = limits;
         this.security = security;
+        this.trafficLimit = new TrafficLimit(limits.maxBytesPerSecond());
     }
 
     /** Reserves the address. Clients wait until {@link #start}. Port 0 picks a free port, see {@link #port()}. */
@@ -221,6 +224,7 @@ public final class BrokerServer implements AutoCloseable {
                 connection.removeLimit();
                 strangers.remove(connection);
             }
+            long delay;
             try (ResponseMemory.Share memory = responseMemory.newShare()) {
                 ByteWriter response;
                 ApiKey api;
@@ -246,9 +250,23 @@ public final class BrokerServer implements AutoCloseable {
                     response.writeTo(out);
                     out.flush();
                 }
-                traffic.count(api, System.nanoTime() - start, length, response == null ? 0 : response.size());
+                int answered = response == null ? 0 : response.size();
+                traffic.count(api, System.nanoTime() - start, length, answered);
+                delay = delay(connection, login, api, length + (long) answered);
+            }
+            if (delay > 0) { // the answer was sent, but the client has to wait with the next request
+                TimeUnit.NANOSECONDS.sleep(delay);
             }
         }
+    }
+
+    /** Other requests are small. Heartbeats, for example, must not be late because of a lot of messages. */
+    private long delay(Connection connection, Login login, ApiKey api, long bytes) {
+        if (api != ApiKey.PRODUCE && api != ApiKey.FETCH) {
+            return 0;
+        }
+        Object client = login.user() == null ? connection.address() : login.user();
+        return trafficLimit.delay(client, bytes, System.nanoTime());
     }
 
     private byte[] readRequest(Connection connection, FrameReader frames, int length) throws IOException {

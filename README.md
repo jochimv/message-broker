@@ -14,7 +14,8 @@ It is a learning project, written from the public protocol documentation. It is 
   Members with a fixed name (`group.instance.id`) can restart without disturbing the others
 - Supports transactions: messages in several partitions, and the position of a reader, count together or not at all
 - Deletes old messages by age or size, or keeps only the latest message of each key
-- Can require encryption and passwords, limits what each user may do, and shows numbers about itself on a web page
+- Can require encryption and passwords, and limits what each user may do
+- Shows numbers about itself on a web page
 - Accepts messages without compression and with gzip, snappy, lz4 or zstd
 - Keeps every confirmed message when the process is killed, and removes half-written ones at the next start
 
@@ -79,6 +80,7 @@ the file.
 | `request.max.bytes` | `104857600` | Larger requests close the connection. Without messages, they can have at most a hundredth of Java's memory (`-Xmx`), or 1 MB if that is more |
 | `connections.max` | `10000` | Further clients are turned away. Clients that did not log in yet can only take half of these |
 | `connections.max.per.address` | no limit | Further clients from the same address are turned away |
+| `client.max.bytes.per.second` | no limit | Let faster clients wait. It counts what all connections of a user send and read together, or of an address if there are no logins |
 | `connections.max.idle.ms` | `600000` | Close a connection when its client sends nothing, or does not read its answers, for this long |
 | `connections.max.login.ms` | `15000` | Close a connection when its client takes longer than this to log in or to agree on encryption |
 
@@ -140,6 +142,25 @@ office: read orders, read logs-*, group office
 A `*` at the end of a name stands for any text. Users only see topics that they may read or write. The broker notices
 changes in this file too. If the new content has a mistake, the log says so and the old permissions stay.
 
+### What is protected, and what is not
+
+By default the broker only listens on `127.0.0.1`, so other computers cannot reach it. Before you change `listen.host`,
+set `tls.keystore`, `users.file` and `permissions.file`.
+
+These limits always apply, because clients can have bugs or bad intentions:
+
+- Connections, requests, answers, consumer groups, committed offsets and transactions can only use a part of the memory
+- Clients that send, read or log in too slowly are disconnected
+- Clients that did not log in yet can only send small requests, and never take more than half of the connections
+- New messages are refused before the disk is full
+
+But there are gaps:
+
+- Messages, committed offsets and the settings are not encrypted on the disk. Only the operating system protects them.
+- Users with the right `admin` can create any number of topics, which needs memory and open files.
+- Somebody with very many addresses can still take all places for clients that did not log in yet.
+- Only its author tested the security. Nobody else has reviewed it.
+
 ### Metrics
 
 With `metrics.port=9100`, the page `http://127.0.0.1:9100/metrics` shows connections, memory, requests by type, the
@@ -190,8 +211,8 @@ of Prometheus, but it is also readable without tools.
 - By default there are no limits for old messages, so the disk fills up eventually. Then new messages are refused.
 - Looking up an offset by time does not find the exact message if it is compressed with zstd, only the right batch. So
   a reader can get a few older messages first.
-- Encryption and logins are off by default, and nobody has reviewed them. Do not make the broker reachable from the
-  internet.
+- Encryption and logins are off by default, and nobody else has reviewed them. Do not make the broker reachable from
+  the internet.
 - Large requests and responses each use at most about a quarter of Java's memory (`-Xmx`). When it runs short, readers
   get fewer messages at once and senders wait. A single request or batch larger than that is still accepted, so give
   Java several times the size of the largest message.
@@ -229,6 +250,7 @@ python src/test/python/times.py                # finds messages by time
 python src/test/python/memory.py               # many large messages, and clients that get stuck
 python src/test/python/transactions.py         # copies messages exactly once, and kills the broker meanwhile
 python src/test/python/tls.py                  # encrypted connections
+python src/test/python/traffic.py              # slows down a client that is too fast
 python src/test/python/login.py                # users and passwords
 python src/test/python/permissions.py          # what users may do
 python src/test/python/metrics.py              # numbers about the broker
