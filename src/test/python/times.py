@@ -13,7 +13,7 @@ from broker_process import Broker
 MESSAGES = 5000
 START = 1_700_000_000_000
 # The topics are named after their compression. The value tells whether the broker finds the exact message.
-TOPICS = {"none": True, "gzip": True, "lz4": False, "zstd": False, "snappy": False}
+TOPICS = {"none": True, "gzip": True, "lz4": True, "zstd": False, "snappy": True}
 
 
 def produce(address, topic, compression):

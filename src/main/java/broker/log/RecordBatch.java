@@ -4,7 +4,7 @@ import java.nio.ByteBuffer;
 import java.util.zip.CRC32C;
 
 /**
- * The header of a record batch, format version 2. Only {@link RecordTimes} looks at the records after it.
+ * The header of a record batch, format version 2. {@link RecordTimes} and {@link BatchRecords} look at the records after it.
  *
  * @param totalBytes the size of the whole batch; a long, because a damaged length can be any number
  */
@@ -31,7 +31,6 @@ record RecordBatch(long baseOffset, long totalBytes, int leaderEpoch, byte magic
     private static final int BYTES_BEFORE_LENGTH_COUNTS = 12;
 
     private static final int COMPRESSION_MASK = 0x07;
-    private static final int LAST_COMPRESSION_TYPE = 4;
     private static final int ONE_TIME_MASK = 0x08;
     private static final int TRANSACTIONAL_MASK = 0x10;
     private static final int CONTROL_MASK = 0x20;
@@ -98,23 +97,21 @@ record RecordBatch(long baseOffset, long totalBytes, int leaderEpoch, byte magic
         batch.putInt(CRC_AT, (int) crc.getValue());
     }
 
-    /** Returns a batch with other records but the same offsets, times, producer and compression. */
-    static byte[] withRecords(byte[] header, int recordCount, byte[] records) {
+    /** Returns a batch with other records but the same offsets, times and producer. */
+    static byte[] withRecords(byte[] header, int recordCount, int compression, byte[] records) {
         ByteBuffer batch = ByteBuffer.allocate(HEADER_BYTES + records.length);
         batch.put(0, header, 0, HEADER_BYTES);
         batch.put(HEADER_BYTES, records);
         batch.putInt(LENGTH_AT, batch.capacity() - BYTES_BEFORE_LENGTH_COUNTS);
         batch.putInt(RECORD_COUNT_AT, recordCount);
+        batch.putShort(ATTRIBUTES_AT, (short) (batch.getShort(ATTRIBUTES_AT) & ~COMPRESSION_MASK | compression));
         updateCrc(batch);
         return batch.array();
     }
 
     /** Returns a batch that has no records any more, but covers the same offsets. */
     static byte[] withoutRecords(byte[] header) {
-        ByteBuffer changed = ByteBuffer.wrap(header.clone());
-        short attributes = changed.getShort(ATTRIBUTES_AT);
-        changed.putShort(ATTRIBUTES_AT, (short) (attributes & ~COMPRESSION_MASK)); // compressed nothing is not empty
-        return withRecords(changed.array(), 0, new byte[0]);
+        return withRecords(header, 0, Compression.NONE, new byte[0]); // compressed nothing would not be empty
     }
 
     /** Creates a batch without records that covers these offsets. */
@@ -138,12 +135,9 @@ record RecordBatch(long baseOffset, long totalBytes, int leaderEpoch, byte magic
         return isControl() && totalBytes >= MARKER_TYPE_AT + Short.BYTES && data.getShort(at + MARKER_TYPE_AT) == 1;
     }
 
-    boolean isUncompressed() {
-        return (attributes & COMPRESSION_MASK) == 0;
-    }
-
-    boolean isGzip() {
-        return (attributes & COMPRESSION_MASK) == 1;
+    /** One of the types in {@link Compression}. */
+    int compression() {
+        return attributes & COMPRESSION_MASK;
     }
 
     /** Whether the maximum time counts for all messages, not the time in each one. Producers do not send this. */
@@ -197,7 +191,7 @@ record RecordBatch(long baseOffset, long totalBytes, int leaderEpoch, byte magic
         if (!batch.hasValidCrc(data, at)) {
             throw new InvalidBatchException("The batch checksum does not match");
         }
-        if ((batch.attributes & COMPRESSION_MASK) > LAST_COMPRESSION_TYPE) {
+        if ((batch.attributes & COMPRESSION_MASK) > Compression.ZSTD) {
             throw new InvalidBatchException("Unknown compression type");
         }
         if (batch.isControl()) {

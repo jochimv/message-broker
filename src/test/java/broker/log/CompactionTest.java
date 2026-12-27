@@ -9,7 +9,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -24,8 +23,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.zip.GZIPInputStream;
-import java.util.zip.GZIPOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -35,7 +32,7 @@ class CompactionTest {
     private static final long LONG_AGO = NOW - 2 * Compaction.DELETION_MILLIS;
     private static final int NONE = 0;
     private static final int GZIP = 1;
-    private static final int SNAPPY = 2;
+    private static final int ZSTD = 4;
     private static final int TRANSACTIONAL = 0x10;
     /** Every batch gets its own file. */
     private static final LogSettings ONE_PER_FILE = LogSettings.flushAlways(1);
@@ -77,7 +74,7 @@ class CompactionTest {
 
     @Test
     void batchesThatCannotBeReadAreKeptAndSoAreLaterDeletions() throws Exception {
-        for (int unreadable : List.of(SNAPPY, TRANSACTIONAL)) {
+        for (int unreadable : List.of(ZSTD, TRANSACTIONAL)) {
             Path logDir = dir.resolve("log-" + unreadable);
             try (PartitionLog log = PartitionLog.open(logDir, ONE_PER_FILE)) {
                 Message deletion = new Message("a", null, LONG_AGO);
@@ -145,13 +142,13 @@ class CompactionTest {
             try {
                 for (int i = 0; i < 300; i++) {
                     Message[] messages = new Message[1 + random.nextInt(6)];
-                    int type = withUnreadable && random.nextInt(20) == 0 ? SNAPPY : random.nextInt(2);
+                    int type = withUnreadable && random.nextInt(20) == 0 ? ZSTD : random.nextInt(4);
                     long offset = log.endOffset();
                     for (int j = 0; j < messages.length; j++) {
-                        String key = type == SNAPPY ? "unknown" : random.nextInt(30) == 0 ? null : "k" + random.nextInt(keys);
+                        String key = type == ZSTD ? "unknown" : random.nextInt(30) == 0 ? null : "k" + random.nextInt(keys);
                         String value = random.nextInt(4) == 0 ? null : "v" + random.nextInt(1000);
                         messages[j] = new Message(key, value, random.nextBoolean() ? NOW : LONG_AGO);
-                        if (type != SNAPPY) {
+                        if (type != ZSTD) {
                             written.put(offset + j, key + "=" + value);
                             if (key != null) {
                                 latest.put(key, value);
@@ -318,13 +315,13 @@ class CompactionTest {
             RecordBatch batch = header(bytes);
             assertTrue(batch.hasValidCrc(ByteBuffer.wrap(bytes), 0));
             offset = batch.nextOffset();
-            if (!batch.isUncompressed() && !batch.isGzip() || batch.isTransactional()) {
+            if (!Compression.canRead(batch.compression()) || batch.isTransactional()) {
                 continue;
             }
             byte[] records = new byte[bytes.length - 61];
             System.arraycopy(bytes, 61, records, 0, records.length);
-            ByteBuffer in = ByteBuffer.wrap(batch.isGzip()
-                    ? new GZIPInputStream(new ByteArrayInputStream(records)).readAllBytes() : records);
+            ByteBuffer in = ByteBuffer.wrap(
+                    Compression.decompress(batch.compression(), new ByteArrayInputStream(records)).readAllBytes());
             for (int i = 0; i < batch.recordCount(); i++) {
                 readVarint(in);
                 in.get();
@@ -354,14 +351,7 @@ class CompactionTest {
             records.writeBytes(content.toByteArray());
             latest = Math.max(latest, messages[i].time);
         }
-        byte[] bytes = records.toByteArray();
-        if (attributes == GZIP) {
-            ByteArrayOutputStream compressed = new ByteArrayOutputStream();
-            try (OutputStream out = new GZIPOutputStream(compressed)) {
-                out.write(bytes);
-            }
-            bytes = compressed.toByteArray();
-        }
+        byte[] bytes = TestCompression.compress(attributes & 7, records.toByteArray(), new Random());
         byte[] batch = TestBatches.batch(messages.length, bytes, messages[0].time);
         ByteBuffer.wrap(batch).putShort(21, (short) attributes).putLong(35, latest);
         if (attributes == TRANSACTIONAL) {

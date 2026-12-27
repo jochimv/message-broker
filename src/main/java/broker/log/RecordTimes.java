@@ -4,10 +4,9 @@ import java.io.BufferedInputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
-import java.util.zip.GZIPInputStream;
 import java.util.zip.ZipException;
 
-/** Looks for a message by its time inside one batch. This is the only code that reads single messages. */
+/** Looks for a message by its time inside one batch, without keeping the whole batch in memory. */
 final class RecordTimes {
     /** A small compressed batch can contain an enormous amount of data. Searching that would take too long. */
     static final long MAX_BYTES = 256 * 1024 * 1024;
@@ -20,7 +19,7 @@ final class RecordTimes {
     }
 
     record Result(boolean isExact, PartitionLog.OffsetAndTime found) {
-        /** The messages cannot be read: Java does not know the compression, or the producer sent nonsense. */
+        /** The messages cannot be read: the compression is not supported, or the producer sent nonsense. */
         private static final Result UNREADABLE = new Result(false, null);
     }
 
@@ -31,11 +30,11 @@ final class RecordTimes {
      * @return an exact result with null if the batch has no such message
      */
     static Result find(RecordBatch batch, InputStream records, long time, long startOffset) throws IOException {
-        if (!batch.isUncompressed() && !batch.isGzip() || batch.hasOneTimeForAll()) {
+        if (!Compression.canRead(batch.compression()) || batch.hasOneTimeForAll()) {
             return Result.UNREADABLE;
         }
         try {
-            InputStream plain = batch.isGzip() ? new GZIPInputStream(records) : records;
+            InputStream plain = Compression.decompress(batch.compression(), records);
             return new Result(true, new RecordTimes(new BufferedInputStream(plain)).find(batch, time, startOffset));
         } catch (EOFException | ZipException | MalformedRecordException e) {
             return Result.UNREADABLE;

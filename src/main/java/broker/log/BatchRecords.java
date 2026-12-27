@@ -10,7 +10,6 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Predicate;
-import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
 /** The messages of one batch, to be able to leave some of them out. */
@@ -52,7 +51,7 @@ final class BatchRecords {
 
     private static BatchRecords open(RecordBatch batch, byte[] bytes) {
         if (batch.isTransactional() || batch.isControl() || batch.hasOneTimeForAll()
-                || !batch.isUncompressed() && !batch.isGzip()) {
+                || !Compression.canRead(batch.compression())) {
             return null;
         }
         try {
@@ -71,7 +70,7 @@ final class BatchRecords {
     private static byte[] decompress(RecordBatch batch, byte[] bytes) throws IOException {
         InputStream records = new ByteArrayInputStream(bytes, RecordBatch.HEADER_BYTES,
                 bytes.length - RecordBatch.HEADER_BYTES);
-        try (InputStream in = batch.isGzip() ? new GZIPInputStream(records) : records) {
+        try (InputStream in = Compression.decompress(batch.compression(), records)) {
             return in.readNBytes(MAX_BYTES + 1);
         }
     }
@@ -135,11 +134,15 @@ final class BatchRecords {
         throw new IllegalArgumentException();
     }
 
-    /** Returns a batch with only these messages. They keep their offsets and times, and it covers the same offsets. */
+    /**
+     * Returns a batch with only these messages. They keep their offsets and times, and it covers the same offsets. If
+     * they were compressed they still are, but always with gzip, because Java can write only that.
+     */
     byte[] keep(Predicate<Entry> filter) throws IOException {
         ByteArrayOutputStream records = new ByteArrayOutputStream();
         int count = 0;
-        try (OutputStream out = batch.isGzip() ? new GZIPOutputStream(records) : records) {
+        int compression = batch.compression() == Compression.NONE ? Compression.NONE : Compression.GZIP;
+        try (OutputStream out = compression == Compression.GZIP ? new GZIPOutputStream(records) : records) {
             for (Entry entry : entries) {
                 if (filter.test(entry)) {
                     out.write(plain, entry.start, entry.end - entry.start);
@@ -148,6 +151,6 @@ final class BatchRecords {
             }
         }
         return count == 0 ? RecordBatch.withoutRecords(header)
-                : RecordBatch.withRecords(header, count, records.toByteArray());
+                : RecordBatch.withRecords(header, count, compression, records.toByteArray());
     }
 }

@@ -22,6 +22,8 @@ class RecordTimesTest {
     private static final int NONE = 0;
     private static final int GZIP = 1;
     private static final int SNAPPY = 2;
+    private static final int LZ4 = 3;
+    private static final int ZSTD = 4;
 
     @TempDir
     Path dir;
@@ -53,7 +55,7 @@ class RecordTimesTest {
                 for (int j = 0; j < count; j++) {
                     batchTimes.add(j == 0 ? first : first + random.nextInt(-50, 200));
                 }
-                log.append(batch(random.nextBoolean() ? NONE : GZIP, batchTimes, random));
+                log.append(batch(random.nextInt(4), batchTimes, random));
                 times.addAll(batchTimes);
             }
             for (int start = 0; start < times.size(); start += 1 + random.nextInt(200)) {
@@ -91,11 +93,15 @@ class RecordTimesTest {
             log.append(batch(NONE, 2, records, 500, 1000));
             log.append(batch(GZIP, 2, records, 1500, 2000)); // not even gzip
             log.append(batch(GZIP, 2, gzip(records), 2500, 3000));
-            log.append(batch(SNAPPY, 2, records, 3500, 4000));
+            log.append(batch(ZSTD, 2, records, 3500, 4000));
+            log.append(batch(SNAPPY, 2, records, 4500, 5000));
+            log.append(batch(LZ4, 2, records, 5500, 6000));
             assertEquals(new OffsetAndTime(0, 500), log.findByTime(1000));
             assertEquals(new OffsetAndTime(2, 1500), log.findByTime(2000));
             assertEquals(new OffsetAndTime(4, 2500), log.findByTime(3000));
             assertEquals(new OffsetAndTime(6, 3500), log.findByTime(4000));
+            assertEquals(new OffsetAndTime(8, 4500), log.findByTime(5000));
+            assertEquals(new OffsetAndTime(10, 5500), log.findByTime(6000));
         }
     }
 
@@ -128,7 +134,7 @@ class RecordTimesTest {
             writeVarint(records, content.size());
             records.writeBytes(content.toByteArray());
         }
-        byte[] bytes = compression == GZIP ? gzip(records.toByteArray()) : records.toByteArray();
+        byte[] bytes = TestCompression.compress(compression, records.toByteArray(), random);
         return batch(compression, times.size(), bytes, times.get(0),
                 times.stream().mapToLong(Long::longValue).max().orElseThrow());
     }

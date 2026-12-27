@@ -88,8 +88,8 @@ to `segment.max.bytes` more than the limits say. A topic can have its own `reten
 
 A topic with `cleanup.policy=compact` keeps the latest message of each key instead, no matter how old it is. A message
 without a value deletes its key, and disappears itself after a day. The newest file of a partition is never compacted,
-and the others only when at least half of their data is new. Messages in transactions, or compressed with something
-other than gzip, are not compacted and do not replace older ones.
+and the others only when at least half of their data is new. Messages in transactions, or compressed with zstd, are
+not compacted and do not replace older ones. What stays of a compressed batch is compressed with gzip afterwards.
 
 No other topic settings are supported.
 
@@ -188,8 +188,8 @@ of Prometheus, but it is also readable without tools.
 - A producer that retries after a lost connection can store a message twice, unless it numbers its messages
   (`enable.idempotence`) or uses transactions.
 - By default there are no limits for old messages, so the disk fills up eventually. Then new messages are refused.
-- Looking up an offset by time finds the exact message only if it is not compressed or compressed with gzip. For the
-  other types it finds the right batch, so a reader can get a few older messages first.
+- Looking up an offset by time does not find the exact message if it is compressed with zstd, only the right batch. So
+  a reader can get a few older messages first.
 - Encryption and logins are off by default, and nobody has reviewed them. Do not make the broker reachable from the
   internet.
 - Large requests and responses each use at most about a quarter of Java's memory (`-Xmx`). When it runs short, readers

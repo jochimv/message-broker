@@ -16,7 +16,7 @@ from broker_process import Broker
 ARGUMENTS = ["--segment.max.bytes=5000", "--retention.check.interval.ms=5"]
 KEYS = 20
 # The topics are named after their compression. The broker cannot read the messages of the last one.
-TOPICS = ["none", "gzip", "lz4"]
+TOPICS = ["none", "gzip", "lz4", "snappy", "zstd"]
 
 
 def write_until_killed(broker, numbers, confirmed):
@@ -83,7 +83,7 @@ def main():
                 write_until_killed(broker, numbers, confirmed)
         with Broker(data_dir) as broker:
             left = check(broker, numbers, confirmed)
-    for topic in ("none", "gzip"):
+    for topic in TOPICS[:-1]:
         if left[topic] > numbers[topic] / 2:
             raise AssertionError(f"{topic}: {left[topic]} of {numbers[topic]} messages are left")
     print(f"OK: {rounds} kills, no key lost its latest value, "
