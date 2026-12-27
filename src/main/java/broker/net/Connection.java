@@ -1,9 +1,11 @@
 package broker.net;
 
+import broker.util.PeerLog;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
+import java.net.InetAddress;
 import java.net.Socket;
 import java.util.concurrent.TimeUnit;
 
@@ -31,7 +33,11 @@ final class Connection {
         return socket;
     }
 
-    /** The address of the client, for the log. */
+    InetAddress address() {
+        return socket.getInetAddress();
+    }
+
+    /** The address and port of the client, for the log. */
     String peer() {
         return peer;
     }
@@ -49,7 +55,7 @@ final class Connection {
         Limit current = limit;
         if (current != null && nowNanos - current.deadline >= 0) {
             if (!socket.isClosed()) {
-                LOG.log(Level.WARNING, "Closing connection from {0}: {1}", peer, current.reason);
+                PeerLog.warn(LOG, "Closing connection from {0}: {1}", peer, current.reason);
             }
             close();
         }

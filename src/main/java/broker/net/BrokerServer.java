@@ -6,15 +6,18 @@ import broker.protocol.ApiKey;
 import broker.protocol.ByteWriter;
 import broker.protocol.ProtocolException;
 import broker.util.Background;
+import broker.util.PeerLog;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import javax.net.ssl.SSLException;
@@ -45,6 +48,10 @@ public final class BrokerServer implements AutoCloseable {
     private final ResponseMemory responseMemory = new ResponseMemory(Runtime.getRuntime().maxMemory() / 4);
     private final Traffic traffic = new Traffic();
     private final Set<Connection> connections = ConcurrentHashMap.newKeySet();
+    /** The connections that did not log in or agree on encryption yet. */
+    private final Set<Connection> strangers = ConcurrentHashMap.newKeySet();
+    /** How many connections each address has. */
+    private final Map<InetAddress, Integer> perAddress = new ConcurrentHashMap<>();
 
     private BrokerServer(ServerSocket listener, ConnectionLimits limits, Security security) {
         this.listener = listener;
@@ -107,23 +114,52 @@ public final class BrokerServer implements AutoCloseable {
     private void accept(RequestRouter router) {
         try {
             Connection connection = new Connection(listener.accept());
-            if (connections.size() >= limits.maxConnections()) {
-                LOG.log(Level.WARNING, "Refusing {0}: there are already {1} connections", connection.peer(),
-                        String.valueOf(limits.maxConnections()));
+            String refusal = findRefusal(connection);
+            if (refusal != null) {
+                PeerLog.warn(LOG, "Refusing {0}: {1}", connection.peer(), refusal);
                 connection.close();
                 return;
             }
             connections.add(connection);
+            perAddress.merge(connection.address(), 1, Integer::sum);
+            if (security.tls() != null || security.users() != null) {
+                strangers.add(connection);
+            }
             if (listener.isClosed()) { // close() may have missed this one
                 connection.close();
             }
-            Thread.ofVirtual().name("connection-" + connection.peer()).start(() -> serve(connection, router));
+            try {
+                Thread.ofVirtual().name("connection-" + connection.peer()).start(() -> serve(connection, router));
+            } catch (Throwable e) { // not enough memory
+                connection.close();
+                forget(connection);
+                throw e;
+            }
         } catch (IOException e) {
             if (!listener.isClosed()) {
                 LOG.log(Level.ERROR, "Cannot accept a connection", e);
                 pause(ACCEPT_RETRY_MILLIS);
             }
         }
+    }
+
+    private void forget(Connection connection) {
+        connections.remove(connection);
+        strangers.remove(connection);
+        perAddress.computeIfPresent(connection.address(), (address, count) -> count == 1 ? null : count - 1);
+    }
+
+    /** Returns why there is no place for this connection, or null if there is. */
+    private String findRefusal(Connection connection) {
+        if (connections.size() >= limits.maxConnections()) {
+            return "there are already " + limits.maxConnections() + " connections";
+        }
+        if (perAddress.getOrDefault(connection.address(), 0) >= limits.maxPerAddress()) {
+            return "it already has " + limits.maxPerAddress() + " connections";
+        }
+        // Everybody can open connections, but this way strangers never take the last place from the users.
+        return strangers.size() < Math.max(1, limits.maxConnections() / 2) ? null
+                : "half of all connections are waiting for a login or encryption";
     }
 
     /** Serves one client until it goes away or breaks a rule. */
@@ -144,9 +180,9 @@ public final class BrokerServer implements AutoCloseable {
                 connection.closeAfter(CLOSE_MILLIS, "it does not accept the end of the connection");
             }
         } catch (ProtocolException e) {
-            LOG.log(Level.WARNING, "Closing connection from {0}: {1}", peer, e.getMessage());
+            PeerLog.warn(LOG, "Closing connection from {0}: {1}", peer, e.getMessage());
         } catch (SSLException e) {
-            LOG.log(Level.WARNING, "No encrypted connection with {0}: {1}", peer, e.getMessage());
+            PeerLog.warn(LOG, "No encrypted connection with {0}: {1}", peer, e.getMessage());
         } catch (IOException e) {
             LOG.log(Level.DEBUG, "Connection from {0} ended: {1}", peer, e.getMessage());
         } catch (InterruptedException e) {
@@ -154,7 +190,7 @@ public final class BrokerServer implements AutoCloseable {
         } catch (RuntimeException | OutOfMemoryError e) {
             LOG.log(Level.ERROR, "Closing connection from " + peer + " after an internal error", e);
         } finally {
-            connections.remove(connection);
+            forget(connection);
         }
     }
 
@@ -179,8 +215,9 @@ public final class BrokerServer implements AutoCloseable {
                 throw new ProtocolException("A request without messages has " + length + " bytes, but the limit is "
                         + requestMemory.maxBytesWithoutMessages());
             }
-            if (login.isComplete()) {
-                connection.removeLimit(); // encryption works too, or the length would not have arrived
+            if (login.isComplete()) { // encryption works too, or the length would not have arrived
+                connection.removeLimit();
+                strangers.remove(connection);
             }
             try (ResponseMemory.Share memory = responseMemory.newShare()) {
                 ByteWriter response;
@@ -189,7 +226,7 @@ public final class BrokerServer implements AutoCloseable {
                 try (RequestMemory.Reservation reserved = requestMemory.reserve(length, hasMessages,
                         MAX_MEMORY_WAIT_MILLIS)) {
                     if (reserved == null) {
-                        LOG.log(Level.WARNING, "Closing connection from {0}: no memory for a request of {1} bytes",
+                        PeerLog.warn(LOG, "Closing connection from {0}: no memory for a request of {1} bytes",
                                 connection.peer(), String.valueOf(length));
                         return;
                     }
@@ -200,6 +237,7 @@ public final class BrokerServer implements AutoCloseable {
                 }
                 if (login.isComplete()) {
                     connection.removeLimit(); // maybe this request completed the login
+                    strangers.remove(connection);
                 }
                 if (response != null) {
                     out.writeInt(response.size());

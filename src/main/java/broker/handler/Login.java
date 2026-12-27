@@ -13,8 +13,8 @@ import broker.protocol.SaslAuthenticateRequest;
 import broker.protocol.SaslAuthenticateResponse;
 import broker.protocol.SaslHandshakeRequest;
 import broker.protocol.SaslHandshakeResponse;
+import broker.util.PeerLog;
 import java.lang.System.Logger;
-import java.lang.System.Logger.Level;
 import java.util.List;
 import java.util.Set;
 
@@ -97,7 +97,7 @@ public final class Login {
             return new SaslAuthenticateResponse(ErrorCode.NONE, null, exchange.answer(request.message()));
         } catch (LoginFailedException e) {
             failed = true;
-            LOG.log(Level.WARNING, "Failed login from {0}: {1}", peer, e.getMessage());
+            PeerLog.warn(LOG, "Failed login from {0}: {1}", peer, e.getMessage());
             pause();
             return new SaslAuthenticateResponse(ErrorCode.SASL_AUTHENTICATION_FAILED, "Login failed", new byte[0]);
         }
