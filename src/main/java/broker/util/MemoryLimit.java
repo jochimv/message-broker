@@ -34,6 +34,11 @@ public final class MemoryLimit {
         return new MemoryLimit("", Long.MAX_VALUE);
     }
 
+    /** Whether there is room for anybody, new or not. Unlike {@link #hasRoom}, a refusal has no consequences. */
+    public boolean hasPlentyOfRoom(long bytes) {
+        return used.get() + bytes <= maxBytes / 2;
+    }
+
     /**
      * New things can only take half of the memory. So the ones that are already there can go on working.
      *

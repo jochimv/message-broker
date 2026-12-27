@@ -103,6 +103,11 @@ public final class OffsetStore implements AutoCloseable {
     }
 
     private void requireRoom(String group, Map<TopicPartition, CommittedOffset> offsets) throws OffsetsFullException {
+        // The lock is held while others write to the disk. Waiting for it here would keep this commit from being
+        // written together with others, so it is only used if necessary.
+        if (memory.hasPlentyOfRoom(sizeOf(group, offsets))) {
+            return;
+        }
         lock.lock();
         try {
             if (!memory.hasRoom(growth(group, offsets), !groups.containsKey(group))) {
