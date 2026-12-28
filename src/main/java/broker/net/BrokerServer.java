@@ -238,7 +238,7 @@ public final class BrokerServer implements AutoCloseable {
                     }
                     byte[] request = readRequest(connection, frames, length);
                     start = System.nanoTime();
-                    response = router.route(request, login, memory);
+                    response = router.route(request, login, memory, reserved);
                     api = RequestRouter.apiOf(request);
                 }
                 if (login.isComplete()) {

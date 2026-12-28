@@ -4,8 +4,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import broker.net.RequestMemory.Reservation;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
@@ -57,6 +60,42 @@ class RequestMemoryTest {
     void requestsWithoutMessagesAreLimited() {
         assertEquals(MB, memory.maxBytesWithoutMessages()); // the minimum
         assertEquals(100 * MB, new RequestMemory(3000L * MB).maxBytesWithoutMessages());
+    }
+
+    @Test
+    void waitingRequestsLeaveHalfForTheOthers() throws Exception {
+        Reservation first = memory.reserve(100 * 1024, false, 0); // each of them needs 3 MB
+        Reservation second = memory.reserve(100 * 1024, false, 0);
+        assertTrue(first.mayWait());
+        assertTrue(first.mayWait());
+        assertFalse(second.mayWait());
+        first.close();
+        assertTrue(second.mayWait());
+        second.close();
+
+        // Data needs less than many small parts, so more of these can wait.
+        List<Reservation> waiting = new ArrayList<>();
+        Reservation next = memory.reserve(100 * 1024, false, 0);
+        while (next.mayWaitWithData()) {
+            waiting.add(next);
+            next = memory.reserve(100 * 1024, false, 0);
+            assertNotNull(next);
+        }
+        next.close();
+        assertEquals(17, waiting.size()); // 5 MB / 300 KB
+        assertNotNull(memory.reserve(2 * MB, true, 0));
+        waiting.forEach(Reservation::close);
+        assertNotNull(memory.reserve(3 * MB, true, 0));
+        assertTrue(memory.reserve(1000, false, 0).mayWait());
+    }
+
+    /** For tests that are not about memory. */
+    static Reservation none() {
+        try {
+            return new RequestMemory(MB).reserve(0, false, 0);
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private Reservation reserve(int bytes) {

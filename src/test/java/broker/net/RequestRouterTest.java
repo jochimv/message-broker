@@ -69,7 +69,7 @@ class RequestRouterTest {
     @Test
     void produceWithoutAcknowledgementGetsNoResponse() {
         // Produce version 3: header, null transactional ID, acks, timeout, no topics
-        assertNull(router.route(bytes("0000 0003 00000007 0002 6d65 ffff 0000 00000000 00000000"), Login.notNeeded(), MEMORY));
+        assertNull(router.route(bytes("0000 0003 00000007 0002 6d65 ffff 0000 00000000 00000000"), Login.notNeeded(), MEMORY, RequestMemoryTest.none()));
         assertResponse("00000007 00000000 00000000", "0000 0003 00000007 0002 6d65 ffff 0001 00000000 00000000");
     }
 
@@ -130,7 +130,7 @@ class RequestRouterTest {
             "0000 0003 00000007 0002 6d65"        // Produce without a body
     })
     void requestsThatCannotBeAnsweredAreRejected(String request) {
-        assertThrows(ProtocolException.class, () -> router.route(bytes(request), Login.notNeeded(), MEMORY));
+        assertThrows(ProtocolException.class, () -> router.route(bytes(request), Login.notNeeded(), MEMORY, RequestMemoryTest.none()));
     }
 
     @Test
@@ -148,7 +148,7 @@ class RequestRouterTest {
                 frame[random.nextInt(frame.length)] = (byte) random.nextInt();
             }
             try {
-                router.route(frame, Login.notNeeded(), MEMORY);
+                router.route(frame, Login.notNeeded(), MEMORY, RequestMemoryTest.none());
             } catch (ProtocolException expected) {
                 // rejecting the request is fine
             } catch (Throwable t) {
@@ -158,7 +158,7 @@ class RequestRouterTest {
     }
 
     private void assertResponse(String expectedHex, String requestHex) {
-        assertEquals(expectedHex.replace(" ", ""), HexFormat.of().formatHex(router.route(bytes(requestHex), Login.notNeeded(), MEMORY).toByteArray()));
+        assertEquals(expectedHex.replace(" ", ""), HexFormat.of().formatHex(router.route(bytes(requestHex), Login.notNeeded(), MEMORY, RequestMemoryTest.none()).toByteArray()));
     }
 
     private static byte[] bytes(String hex) {

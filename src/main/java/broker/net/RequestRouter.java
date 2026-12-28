@@ -43,11 +43,13 @@ import broker.protocol.DescribeConfigsRequest;
 import broker.protocol.DescribeGroupsRequest;
 import broker.protocol.DescribeTransactionsRequest;
 import broker.protocol.EndTxnRequest;
+import broker.protocol.ErrorCode;
 import broker.protocol.FetchRequest;
 import broker.protocol.FindCoordinatorRequest;
 import broker.protocol.HeartbeatRequest;
 import broker.protocol.InitProducerIdRequest;
 import broker.protocol.JoinGroupRequest;
+import broker.protocol.JoinGroupResponse;
 import broker.protocol.LeaveGroupRequest;
 import broker.protocol.ListOffsetsRequest;
 import broker.protocol.ListTransactionsRequest;
@@ -62,6 +64,7 @@ import broker.protocol.RequestHeader;
 import broker.protocol.SaslAuthenticateRequest;
 import broker.protocol.SaslHandshakeRequest;
 import broker.protocol.SyncGroupRequest;
+import broker.protocol.SyncGroupResponse;
 import broker.protocol.TxnOffsetCommitRequest;
 import broker.topic.PartitionLogs;
 import broker.topic.TopicRegistry;
@@ -128,10 +131,12 @@ public final class RequestRouter {
     /**
      * @param login of the connection that the request came from
      * @param memory for the response, to be given back once it is sent
+     * @param reserved the memory of the request
      * @return the response without its length, or null if the client does not want one
      * @throws ProtocolException if the request is malformed or cannot be answered
      */
-    ByteWriter route(byte[] frame, Login login, ResponseMemory.Share memory) {
+    ByteWriter route(byte[] frame, Login login, ResponseMemory.Share memory,
+            RequestMemory.Reservation reserved) {
         ByteReader in = new ByteReader(frame);
         RequestHeader header = RequestHeader.read(in);
         ApiKey api = ApiKey.forId(header.apiKey());
@@ -170,7 +175,7 @@ public final class RequestRouter {
             case FETCH -> {
                 FetchRequest request = FetchRequest.read(in, version);
                 in.expectEnd();
-                guard.fetch(request, allowed -> fetchHandler.handle(allowed, memory)).write(out, version);
+                guard.fetch(request, allowed -> fetchHandler.handle(allowed, memory, reserved::mayWait)).write(out, version);
             }
             case LIST_OFFSETS -> {
                 ListOffsetsRequest request = ListOffsetsRequest.read(in, version);
@@ -200,9 +205,11 @@ public final class RequestRouter {
             case JOIN_GROUP -> {
                 JoinGroupRequest request = JoinGroupRequest.read(in, version);
                 in.expectEnd();
-                // From version 4 on, clients know that a new member has to join twice.
-                guard.joinGroup(request, allowed -> groupHandler.join(allowed, clientId, version >= 4))
-                        .write(out, version);
+                JoinGroupResponse response = !reserved.mayWaitWithData()
+                        ? JoinGroupResponse.failed(ErrorCode.COORDINATOR_NOT_AVAILABLE, request.memberId())
+                        // From version 4 on, clients know that a new member has to join twice.
+                        : guard.joinGroup(request, allowed -> groupHandler.join(allowed, clientId, version >= 4));
+                response.write(out, version);
             }
             case HEARTBEAT -> {
                 HeartbeatRequest request = HeartbeatRequest.read(in, version);
@@ -217,7 +224,10 @@ public final class RequestRouter {
             case SYNC_GROUP -> {
                 SyncGroupRequest request = SyncGroupRequest.read(in, version);
                 in.expectEnd();
-                guard.syncGroup(request, groupHandler::sync).write(out, version);
+                SyncGroupResponse response = !reserved.mayWaitWithData()
+                        ? SyncGroupResponse.failed(ErrorCode.COORDINATOR_NOT_AVAILABLE)
+                        : guard.syncGroup(request, groupHandler::sync);
+                response.write(out, version);
             }
             case DESCRIBE_GROUPS -> {
                 DescribeGroupsRequest request = DescribeGroupsRequest.read(in, version);

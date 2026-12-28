@@ -127,7 +127,7 @@ class LoginOverNetworkTest {
 
     private String route(String request, Login login) {
         return HexFormat.of().formatHex(router.route(HexFormat.of().parseHex(hex(request)), login,
-                new ResponseMemory(Long.MAX_VALUE).newShare()).toByteArray());
+                new ResponseMemory(Long.MAX_VALUE).newShare(), RequestMemoryTest.none()).toByteArray());
     }
 
     private static String authenticate(String message) {

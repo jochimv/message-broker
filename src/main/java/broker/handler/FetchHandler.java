@@ -13,20 +13,25 @@ import broker.protocol.FetchResponse.PartitionResult;
 import broker.protocol.FetchResponse.TopicResult;
 import broker.topic.PartitionLogs;
 import java.io.IOException;
-import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
+import java.lang.System.Logger;
 import java.nio.channels.ClosedChannelException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 /** Returns stored messages, waiting for new ones if there are not enough yet. */
 public final class FetchHandler {
     private static final Logger LOG = System.getLogger(FetchHandler.class.getName());
     /** Protects the broker's memory from clients that set no useful limit. */
     private static final int MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
+    /** The broker does not notice when a client goes away meanwhile. Clients simply ask again. */
+    private static final int MAX_WAIT_MILLIS = 60_000;
+    /** For large requests that may not keep their memory for longer. Without a pause, clients would ask all the time. */
+    private static final int SHORT_WAIT_MILLIS = 100;
     private static final byte[] NO_RECORDS = new byte[0];
     private static final long UNKNOWN = -1;
 
@@ -38,14 +43,17 @@ public final class FetchHandler {
         this.signal = signal;
     }
 
-    /** @param memory for the messages in the response. The caller gives it back once the response is sent. */
-    public FetchResponse handle(FetchRequest request, ResponseMemory.Share memory) {
+    /**
+     * @param memory for the messages in the response. The caller gives it back once the response is sent.
+     * @param mayWait asked before waiting for messages. If it says no, the answer comes soon, even without any
+     */
+    public FetchResponse handle(FetchRequest request, ResponseMemory.Share memory, BooleanSupplier mayWait) {
         if (request.sessionId() != 0) {
             return new FetchResponse(ErrorCode.FETCH_SESSION_ID_NOT_FOUND, List.of());
         }
         int maxBytes = Math.clamp(request.maxBytes(), 0, MAX_RESPONSE_BYTES);
         int minBytes = Math.min(request.minBytes(), maxBytes);
-        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(request.maxWaitMillis());
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.min(request.maxWaitMillis(), MAX_WAIT_MILLIS));
         AppendSignal.Listener listener = null; // most requests find messages at once and never need it
         try {
             while (true) {
@@ -59,6 +67,10 @@ public final class FetchHandler {
                     return response;
                 }
                 if (listener == null) {
+                    if (!mayWait.getAsBoolean()) {
+                        long shortWait = TimeUnit.MILLISECONDS.toNanos(SHORT_WAIT_MILLIS);
+                        deadline = System.nanoTime() + Math.min(nanosLeft, shortWait);
+                    }
                     listener = signal.listen(partitions(request)); // and then look again
                     continue;
                 }

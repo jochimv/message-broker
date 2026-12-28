@@ -60,6 +60,17 @@ class FetchHandlerTest {
     }
 
     @Test
+    void waitsOnlyShortlyIfTheRequestNeedsTooMuchMemory() {
+        FetchRequest request = new FetchRequest(20_000, 1, NO_LIMIT, false, 0,
+                List.of(new TopicFetch("t", List.of(from(0, 0)))));
+        long start = System.nanoTime();
+        FetchResponse response = handler.handle(request, enough.newShare(), () -> false);
+        assertEquals(0, response.topics().get(0).partitions().get(0).records().length);
+        long millis = (System.nanoTime() - start) / 1_000_000;
+        assertTrue(millis >= 100 && millis < 10_000, millis + " ms");
+    }
+
+    @Test
     void returnsStoredMessages() {
         produce(0);
         produce(0);
@@ -82,7 +93,7 @@ class FetchHandlerTest {
 
     @Test
     void fetchSessionsAreRefused() {
-        FetchResponse response = handler.handle(new FetchRequest(0, 1, NO_LIMIT, false, 5, List.of()), enough.newShare());
+        FetchResponse response = handler.handle(new FetchRequest(0, 1, NO_LIMIT, false, 5, List.of()), enough.newShare(), () -> true);
         assertEquals(ErrorCode.FETCH_SESSION_ID_NOT_FOUND, response.error());
     }
 
@@ -137,7 +148,8 @@ class FetchHandlerTest {
 
     private List<PartitionResult> fetch(int waitMillis, int minBytes, int maxBytes, PartitionFetch... partitions) {
         return handler.handle(new FetchRequest(waitMillis, minBytes, maxBytes, false, 0,
-                List.of(new TopicFetch("t", List.of(partitions)))), enough.newShare()).topics().get(0).partitions();
+                List.of(new TopicFetch("t", List.of(partitions)))), enough.newShare(), () -> true)
+                .topics().get(0).partitions();
     }
 
     @Test
@@ -186,7 +198,7 @@ class FetchHandlerTest {
     private List<PartitionResult> fetch(ResponseMemory.Share share, int waitMillis, int minBytes,
             PartitionFetch... partitions) {
         return handler.handle(new FetchRequest(waitMillis, minBytes, NO_LIMIT, false, 0,
-                List.of(new TopicFetch("t", List.of(partitions)))), share).topics().get(0).partitions();
+                List.of(new TopicFetch("t", List.of(partitions)))), share, () -> true).topics().get(0).partitions();
     }
 
     @Test
@@ -204,7 +216,7 @@ class FetchHandlerTest {
 
     private List<Object> committed(long offset) {
         PartitionResult result = handler.handle(new FetchRequest(0, 1, NO_LIMIT, true, 0,
-                List.of(new TopicFetch("t", List.of(from(0, offset))))), enough.newShare()).topics().get(0).partitions().get(0);
+                List.of(new TopicFetch("t", List.of(from(0, offset))))), enough.newShare(), () -> true).topics().get(0).partitions().get(0);
         return List.of(result.records().length, result.endOffset(), result.stableOffset(), result.aborted());
     }
 

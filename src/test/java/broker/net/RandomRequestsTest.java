@@ -70,7 +70,7 @@ class RandomRequestsTest {
                     if (WAITING.contains(api)) {
                         readOnly(api, version, body);
                     } else {
-                        router.route(frame(api, version, body), Login.notNeeded(), memory);
+                        router.route(frame(api, version, body), Login.notNeeded(), memory, RequestMemoryTest.none());
                     }
                     answered++;
                 } catch (ProtocolException e) {
@@ -118,7 +118,7 @@ class RandomRequestsTest {
                         FetchRequest.read(new ByteReader(body), version); // skips those that cannot be read
                         ByteBuffer.wrap(body).putInt(4, 0); // do not wait
                     }
-                    ByteWriter response = router.route(frame(api, version, body), eve, memory);
+                    ByteWriter response = router.route(frame(api, version, body), eve, memory, RequestMemoryTest.none());
                     String text = response == null ? "" : new String(response.toByteArray(), StandardCharsets.UTF_8);
                     assertFalse(text.contains("SECRET"), () -> api + " " + HexFormat.of().formatHex(body));
                     answered++;
