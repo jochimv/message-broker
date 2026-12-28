@@ -8,8 +8,8 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.SecureRandom;
-import java.util.Map;
-import java.util.TreeMap;
+import java.util.ArrayList;
+import java.util.List;
 
 /** The users that may connect, from a {@link UserFile} with the {@link Credentials} of each. */
 public final class Users {
@@ -37,16 +37,30 @@ public final class Users {
         return file.find(name) == used;
     }
 
-    /** Adds the user to the file, or changes the password. Creates the file if there is none. */
+    /**
+     * Adds the user to the file, or changes the password. Creates the file if there is none.
+     * The other lines stay as they are, also comments.
+     */
     public static void save(Path file, String name, String password) throws IOException {
         UserFile.requireValidName(name);
         if (password.isEmpty()) {
             throw new IllegalArgumentException("The password is empty");
         }
-        Map<String, String> all = Files.exists(file) ? load(file).file.texts() : new TreeMap<>();
-        all.put(name, Credentials.create(password).toText());
-        StringBuilder content = new StringBuilder();
-        all.forEach((user, value) -> content.append(user).append(':').append(value).append('\n'));
+        List<String> lines = new ArrayList<>();
+        if (Files.exists(file)) {
+            load(file); // does not touch a file with mistakes
+            lines.addAll(Files.readAllLines(file));
+        }
+        String changed = name + ":" + Credentials.create(password).toText();
+        int index = 0;
+        while (index < lines.size() && !lines.get(index).startsWith(name + ":")) {
+            index++;
+        }
+        if (index < lines.size()) {
+            lines.set(index, changed);
+        } else {
+            lines.add(changed);
+        }
 
         Path temporary = file.resolveSibling(file.getFileName() + ".tmp");
         Files.deleteIfExists(temporary);
@@ -56,12 +70,12 @@ public final class Users {
                         PosixFilePermissions.fromString("rw-------"))}
                 : new FileAttribute<?>[0];
         Files.createFile(temporary, onlyForOwner);
-        Files.write(temporary, content.toString().getBytes(StandardCharsets.UTF_8));
+        Files.write(temporary, (String.join("\n", lines) + "\n").getBytes(StandardCharsets.UTF_8));
         Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     }
 
     public int count() {
-        return file.texts().size();
+        return file.count();
     }
 
     /** For an unknown user, no password matches the result. */

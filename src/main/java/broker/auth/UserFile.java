@@ -99,10 +99,7 @@ final class UserFile<T> {
         return entry == null ? null : entry.value;
     }
 
-    /** What the lines say, by user. */
-    Map<String, String> texts() {
-        Map<String, String> texts = new TreeMap<>();
-        entries.forEach((name, entry) -> texts.put(name, entry.text));
-        return texts;
+    int count() {
+        return entries.size();
     }
 }

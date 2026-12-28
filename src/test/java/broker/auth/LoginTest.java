@@ -123,6 +123,26 @@ class LoginTest {
         assertEquals(2, Users.load(file).count());
     }
 
+    @Test
+    void theRestOfTheFileStaysWhenAUserIsSaved() throws Exception {
+        Path file = dir.resolve("users");
+        Users.save(file, "zoe", "one");
+        String zoe = Files.readString(file);
+        Files.writeString(file, "# our people\n" + zoe + "\n#ann: left");
+        Users.save(file, "ann", "two");
+        Users.save(file, "bob", "three");
+        Users.save(file, "ann", "four");
+        List<String> lines = Files.readAllLines(file);
+        assertEquals(List.of("# our people", zoe.strip(), "", "#ann: left"), lines.subList(0, 4));
+        assertTrue(lines.get(4).startsWith("ann:") && lines.get(5).startsWith("bob:"));
+        assertEquals(6, lines.size());
+        assertTrue(Users.load(file).find("ann").matches("four"));
+
+        Files.writeString(file, "nonsense");
+        assertThrows(IOException.class, () -> Users.save(file, "ann", "five"));
+        assertEquals("nonsense", Files.readString(file));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"user", "user:", "user:secret", ":SCRAM-SHA-256$1:YQ==$YQ==:YQ==",
             "user:SCRAM-SHA-256$1:YQ==$YQ==:YQ==", "user:SCRAM-SHA-256$0:YQ==$YQ==:YQ==",
