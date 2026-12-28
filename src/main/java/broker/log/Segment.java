@@ -34,6 +34,11 @@ final class Segment implements AutoCloseable {
     private volatile long size;
     /** The latest time in any batch. Set before the size. */
     private volatile long latestTime = Long.MIN_VALUE;
+    /**
+     * The same, but never in the future. A producer with a wrong clock would otherwise keep messages from getting old.
+     * After a restart it can be too late, but never too early.
+     */
+    private volatile long latestPastTime = Long.MIN_VALUE;
 
     private Segment(long baseOffset, Path file, FileChannel channel) {
         this.baseOffset = baseOffset;
@@ -91,6 +96,7 @@ final class Segment implements AutoCloseable {
         long position = 0;
         long nextOffset = baseOffset;
         long chunkBytes = SCAN_CHUNK_BYTES;
+        long now = System.currentTimeMillis();
         while (position < fileSize) {
             ByteBuffer chunk = ByteBuffer.allocate((int) Math.min(chunkBytes, fileSize - position));
             readFully(chunk, position);
@@ -105,6 +111,7 @@ final class Segment implements AutoCloseable {
                 visitor.visit(batch, chunk, at);
                 index.add(nextOffset, position + at, latestTime);
                 latestTime = Math.max(latestTime, batch.maxTimestamp());
+                latestPastTime = Math.max(latestPastTime, Math.min(batch.maxTimestamp(), now));
                 nextOffset = batch.nextOffset();
                 at += (int) batch.totalBytes();
             }
@@ -140,8 +147,9 @@ final class Segment implements AutoCloseable {
         return size;
     }
 
-    long latestTime() {
-        return latestTime;
+    /** The time that decides when the messages are too old, or a negative number if they have no time. */
+    long latestPastTime() {
+        return latestPastTime;
     }
 
     Path file() {
@@ -174,6 +182,7 @@ final class Segment implements AutoCloseable {
         }
         long latestTimeBefore = latestTime;
         latestTime = Math.max(latestTimeBefore, newestTime);
+        latestPastTime = Math.max(latestPastTime, Math.min(newestTime, System.currentTimeMillis()));
         size = position;
         index.add(firstOffset, start, latestTimeBefore);
     }

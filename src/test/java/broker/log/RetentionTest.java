@@ -67,6 +67,26 @@ class RetentionTest {
         }
     }
 
+    /** One producer with a wrong clock must not keep a whole partition forever. */
+    @Test
+    void messagesFromTheFutureGetOldToo() throws Exception {
+        long before = System.currentTimeMillis();
+        long future = before + 1_000_000_000_000L;
+        try (PartitionLog log = PartitionLog.open(dir, TWO_PER_FILE)) {
+            for (int i = 0; i < 6; i++) {
+                log.append(TestBatches.batch(1, new byte[39], future + i));
+            }
+            assertEquals(0, log.deleteOldMessages(maxAge(1000), before + 1000));
+            assertEquals(new PartitionLog.OffsetAndTime(0, future), log.findByTime(before + 1));
+        }
+        try (PartitionLog log = PartitionLog.open(dir, TWO_PER_FILE)) {
+            assertEquals(0, log.deleteOldMessages(maxAge(1000), before + 1000));
+            long after = System.currentTimeMillis();
+            assertEquals(2, log.deleteOldMessages(maxAge(1000), after + 1001));
+            assertStartsAt(log, 4, 6);
+        }
+    }
+
     @Test
     void messagesWithoutATimeAreNotOld() throws Exception {
         try (PartitionLog log = PartitionLog.open(dir, TWO_PER_FILE)) {

@@ -176,8 +176,8 @@ public final class PartitionLog implements AutoCloseable {
             for (Segment segment : segments.values()) {
                 remainingBytes -= segment.size();
                 // A negative time means that the producer did not set one.
-                boolean tooOld = segment.latestTime() >= 0
-                        && segment.latestTime() < nowMillis - retention.maxAgeMillis();
+                boolean tooOld = segment.latestPastTime() >= 0
+                        && segment.latestPastTime() < nowMillis - retention.maxAgeMillis();
                 Long next = segments.higherKey(segment.baseOffset());
                 if (next == null || next > endOffset || !tooOld && remainingBytes < retention.maxBytes()) {
                     newStart = segment.baseOffset();
