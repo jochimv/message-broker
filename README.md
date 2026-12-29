@@ -110,6 +110,9 @@ keytool -exportcert -rfc -alias broker -keystore broker.p12 -file broker.pem
 Start the broker with `tls.keystore=broker.p12` and `tls.keystore.password`. Clients need `broker.pem`, for example
 as `ssl.ca.location`. Never give them the `.p12` file.
 
+The certificate is valid for the number of days after `-validity`. The log warns every day during the last 30 of them.
+The broker notices a new file within a second and uses it for new connections, without a restart.
+
 This adds a user or changes the password. It asks for the password, and the file does not contain it:
 
 ```

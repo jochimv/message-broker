@@ -7,6 +7,7 @@ import os
 import pathlib
 import subprocess
 import tempfile
+import time
 
 from confluent_kafka import Consumer, KafkaException, Producer
 from confluent_kafka.admin import AdminClient, NewTopic
@@ -42,7 +43,7 @@ def main():
     with tempfile.TemporaryDirectory() as directory:
         directory = pathlib.Path(directory)
         keys, certificate = create_keys(directory, "broker")
-        _, other_certificate = create_keys(directory, "other")
+        other_keys, other_certificate = create_keys(directory, "other")
         with Broker(directory / "data", f"--tls.keystore={keys}", f"--tls.keystore.password={PASSWORD}") as broker:
             plain = {"bootstrap.servers": broker.address}
             tls = plain | {"security.protocol": "SSL", "ssl.ca.location": str(certificate)}
@@ -72,7 +73,17 @@ def main():
                 raise AssertionError("a connection without encryption was accepted")
             if can_connect(tls | {"ssl.ca.location": str(other_certificate)}):
                 raise AssertionError("the client accepted a certificate that it does not trust")
-    print("OK: messages were sent and read over encrypted connections, and others were refused")
+
+            other_keys.replace(keys)  # the broker notices the new key within a second
+            deadline = time.monotonic() + 15
+            while not can_connect(tls | {"ssl.ca.location": str(other_certificate)}):
+                if time.monotonic() > deadline:
+                    raise AssertionError("the new certificate is not used")
+            if can_connect(tls):
+                raise AssertionError("the old certificate is still used")
+            if not any("is only valid until" in line for line in broker.log):  # it is valid for two days
+                raise AssertionError("there was no warning that the certificate ends soon")
+    print("OK: messages were sent and read over encrypted connections, others were refused, and a new key was noticed")
 
 
 if __name__ == "__main__":

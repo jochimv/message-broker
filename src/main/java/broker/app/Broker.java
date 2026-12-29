@@ -16,6 +16,7 @@ import java.io.IOException;
 public final class Broker implements AutoCloseable {
     private static final int BROKER_ID = 0;
     private static final long USERS_CHECK_MILLIS = 1000;
+    private static final long KEYS_CHECK_MILLIS = 1000;
 
     private final DirectoryLock lock;
     private final Stores stores;
@@ -53,6 +54,10 @@ public final class Broker implements AutoCloseable {
             MetricsServer metrics = startMetrics(config, server, stores);
             server.start(router);
             Broker broker = new Broker(lock, stores, server, metrics);
+            if (tls != null) {
+                Background.repeat("tls", KEYS_CHECK_MILLIS, () -> broker.closed,
+                        () -> tls.refresh(System.currentTimeMillis()));
+            }
             if (users != null) {
                 Background.repeat("users", USERS_CHECK_MILLIS, () -> broker.closed, users::refresh);
             }

@@ -15,6 +15,7 @@ import java.net.SocketException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyStore;
+import java.util.Date;
 import java.util.HexFormat;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
@@ -35,6 +36,7 @@ class TlsTest {
     Path dir;
 
     private Path keyStore;
+    private Tls tls;
     private Stores stores;
     private BrokerServer server;
 
@@ -46,8 +48,9 @@ class TlsTest {
     }
 
     private void startServer(int idleMillis) throws Exception {
+        tls = Tls.load(keyStore, TestKeys.PASSWORD);
         server = BrokerServer.bind("127.0.0.1", 0, new ConnectionLimits(1000, 10, idleMillis),
-                new Security(Tls.load(keyStore, TestKeys.PASSWORD), null, null));
+                new Security(tls, null, null));
         server.start(new RequestRouter(new BrokerIdentity(0, "localhost", server.port()), stores, Retention.FOREVER));
     }
 
@@ -99,6 +102,39 @@ class TlsTest {
         startServer(300);
         try (Socket silent = new Socket("127.0.0.1", server.port())) {
             assertEndsWithoutAnswer(silent);
+        }
+    }
+
+    /** Certificates end after some time, and replacing one must not disturb the clients. */
+    @Test
+    void aNewKeyIsUsedWithoutARestart() throws Exception {
+        long now = System.currentTimeMillis();
+        try (SSLSocket before = connect("TLSv1.3")) {
+            assertAnswered(before);
+            byte[] oldKey = Files.readAllBytes(keyStore);
+            Date oldExpiry = tls.expiry();
+            Files.delete(keyStore);
+            tls.refresh(now);
+            Files.writeString(keyStore, "half of a fi");
+            tls.refresh(now);
+            assertEquals(oldExpiry, tls.expiry());
+
+            Files.delete(keyStore);
+            TestKeys.create(dir);
+            assertThrows(IOException.class, () -> { // the client only trusts the new key, which is not used yet
+                try (SSLSocket socket = connect("TLSv1.3")) {
+                    assertAnswered(socket);
+                }
+            });
+            tls.refresh(now);
+            try (SSLSocket socket = connect("TLSv1.3")) {
+                assertAnswered(socket);
+            }
+            assertAnswered(before);
+
+            Files.write(keyStore, oldKey);
+            tls.refresh(now);
+            assertEquals(oldExpiry, tls.expiry());
         }
     }
 
