@@ -251,6 +251,7 @@ python src/test/python/compact.py              # compacts topics, and kills the 
 python src/test/python/groups.py               # consumer groups
 python src/test/python/times.py                # finds messages by time
 python src/test/python/memory.py               # many large messages, and clients that get stuck
+python src/test/python/flood.py                # clients that want to use up all memory
 python src/test/python/transactions.py         # copies messages exactly once, and kills the broker meanwhile
 python src/test/python/tls.py                  # encrypted connections
 python src/test/python/traffic.py              # slows down a client that is too fast
