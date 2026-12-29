@@ -21,10 +21,10 @@ import broker.protocol.OffsetDeleteResponse.PartitionResult;
 import broker.protocol.OffsetDeleteResponse.TopicResult;
 import broker.topic.Topic;
 import broker.topic.TopicRegistry;
+import broker.util.ErrorLog;
 import broker.util.LogText;
 import java.io.IOException;
 import java.lang.System.Logger;
-import java.lang.System.Logger.Level;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -90,7 +90,7 @@ public final class GroupAdminHandler {
         try {
             return groups.use(id, group -> group.ifEmpty(() -> offsets.deleteGroup(id)));
         } catch (IOException e) {
-            LOG.log(Level.ERROR, "Cannot delete group " + LogText.of(id), e);
+            ErrorLog.error(LOG, "Cannot delete group " + LogText.of(id), e);
             return ErrorCode.STORAGE_ERROR;
         }
     }
@@ -120,7 +120,7 @@ public final class GroupAdminHandler {
             }));
             return new OffsetDeleteResponse(error, results);
         } catch (IOException e) {
-            LOG.log(Level.ERROR, "Cannot delete offsets of group " + LogText.of(id), e);
+            ErrorLog.error(LOG, "Cannot delete offsets of group " + LogText.of(id), e);
             return new OffsetDeleteResponse(ErrorCode.STORAGE_ERROR, List.of());
         }
     }

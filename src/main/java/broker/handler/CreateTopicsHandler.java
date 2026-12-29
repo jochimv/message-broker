@@ -10,9 +10,9 @@ import broker.protocol.ErrorCode;
 import broker.topic.Topic;
 import broker.topic.TopicRegistry;
 import broker.topic.TopicSettings;
+import broker.util.ErrorLog;
 import java.io.IOException;
 import java.lang.System.Logger;
-import java.lang.System.Logger.Level;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -83,7 +83,7 @@ public final class CreateTopicsHandler {
                     return alreadyExists(name); // another client was faster
                 }
             } catch (IOException e) {
-                LOG.log(Level.ERROR, "Cannot save topic " + name, e);
+                ErrorLog.error(LOG, "Cannot save topic " + name, e);
                 return new TopicResult(name, ErrorCode.STORAGE_ERROR, "The topic could not be saved");
             }
         }

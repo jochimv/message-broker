@@ -16,9 +16,9 @@ import broker.protocol.ProduceResponse.TopicResult;
 import broker.topic.PartitionLogs;
 import broker.transaction.TransactionCoordinator;
 import broker.transaction.TransactionCoordinator.Permit;
+import broker.util.ErrorLog;
 import java.io.IOException;
 import java.lang.System.Logger;
-import java.lang.System.Logger.Level;
 import java.nio.channels.ClosedChannelException;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -103,7 +103,7 @@ public final class ProduceHandler {
         } catch (ClosedChannelException e) {
             return failed(partition, ErrorCode.UNKNOWN_TOPIC_OR_PARTITION, "The topic was deleted");
         } catch (IOException e) {
-            LOG.log(Level.ERROR, "Cannot store messages in " + topic + "-" + partition.index(), e);
+            ErrorLog.error(LOG, "Cannot store messages in " + topic + "-" + partition.index(), e);
             return failed(partition, ErrorCode.STORAGE_ERROR, "The messages could not be stored");
         }
     }

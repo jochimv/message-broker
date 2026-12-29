@@ -9,9 +9,9 @@ import broker.protocol.ErrorCode;
 import broker.topic.PartitionLogs;
 import broker.topic.Topic;
 import broker.topic.TopicRegistry;
+import broker.util.ErrorLog;
 import java.io.IOException;
 import java.lang.System.Logger;
-import java.lang.System.Logger.Level;
 import java.util.concurrent.locks.ReentrantLock;
 
 /** Deletes topics with their messages and committed offsets. Each one succeeds or fails on its own. */
@@ -59,7 +59,7 @@ public final class DeleteTopicsHandler {
             topics.finishDeletion(topic);
             return ErrorCode.NONE;
         } catch (IOException e) {
-            LOG.log(Level.ERROR, "Cannot delete topic " + name + " completely. The next start tries again", e);
+            ErrorLog.error(LOG, "Cannot delete topic " + name + " completely. The next start tries again", e);
             return ErrorCode.STORAGE_ERROR;
         } finally {
             lock.unlock();

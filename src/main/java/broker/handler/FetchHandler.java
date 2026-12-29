@@ -12,8 +12,8 @@ import broker.protocol.FetchResponse.Aborted;
 import broker.protocol.FetchResponse.PartitionResult;
 import broker.protocol.FetchResponse.TopicResult;
 import broker.topic.PartitionLogs;
+import broker.util.ErrorLog;
 import java.io.IOException;
-import java.lang.System.Logger.Level;
 import java.lang.System.Logger;
 import java.nio.channels.ClosedChannelException;
 import java.util.ArrayList;
@@ -149,7 +149,7 @@ public final class FetchHandler {
             } catch (ClosedChannelException e) {
                 return failed(fetch, ErrorCode.UNKNOWN_TOPIC_OR_PARTITION); // the topic was deleted meanwhile
             } catch (IOException e) {
-                LOG.log(Level.ERROR, "Cannot read " + topic + "-" + fetch.index(), e);
+                ErrorLog.error(LOG, "Cannot read " + topic + "-" + fetch.index(), e);
                 return failed(fetch, ErrorCode.STORAGE_ERROR);
             }
         }

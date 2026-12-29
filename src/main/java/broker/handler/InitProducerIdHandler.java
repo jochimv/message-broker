@@ -6,9 +6,9 @@ import broker.protocol.InitProducerIdRequest;
 import broker.protocol.InitProducerIdResponse;
 import broker.transaction.TransactionCoordinator;
 import broker.transaction.TransactionCoordinator.InitResult;
+import broker.util.ErrorLog;
 import java.io.IOException;
 import java.lang.System.Logger;
-import java.lang.System.Logger.Level;
 
 /** Gives producers the ID they need to number their messages. */
 public final class InitProducerIdHandler {
@@ -31,7 +31,7 @@ public final class InitProducerIdHandler {
         try {
             return new InitProducerIdResponse(ErrorCode.NONE, ids.next(), (short) 0);
         } catch (IOException e) {
-            LOG.log(Level.ERROR, "Cannot reserve producer IDs", e);
+            ErrorLog.error(LOG, "Cannot reserve producer IDs", e);
             return new InitProducerIdResponse(ErrorCode.STORAGE_ERROR, NONE, NONE);
         }
     }

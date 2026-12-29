@@ -15,10 +15,10 @@ import broker.protocol.OffsetFetchResponse;
 import broker.protocol.OffsetFetchResponse.PartitionResult;
 import broker.topic.Topic;
 import broker.topic.TopicRegistry;
+import broker.util.ErrorLog;
 import broker.util.LogText;
 import java.io.IOException;
 import java.lang.System.Logger;
-import java.lang.System.Logger.Level;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -81,7 +81,7 @@ public final class GroupOffsetsHandler {
         } catch (OffsetsFullException e) {
             return ErrorCode.COORDINATOR_NOT_AVAILABLE; // clients try again
         } catch (IOException e) {
-            LOG.log(Level.ERROR, "Cannot store the offsets of group " + LogText.of(request.groupId()), e);
+            ErrorLog.error(LOG, "Cannot store the offsets of group " + LogText.of(request.groupId()), e);
             return ErrorCode.STORAGE_ERROR;
         }
     }

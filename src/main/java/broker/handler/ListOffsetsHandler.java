@@ -9,9 +9,9 @@ import broker.protocol.ListOffsetsResponse;
 import broker.protocol.ListOffsetsResponse.PartitionResult;
 import broker.protocol.ListOffsetsResponse.TopicResult;
 import broker.topic.PartitionLogs;
+import broker.util.ErrorLog;
 import java.io.IOException;
 import java.lang.System.Logger;
-import java.lang.System.Logger.Level;
 import java.nio.channels.ClosedChannelException;
 import java.util.HashSet;
 import java.util.Set;
@@ -63,7 +63,7 @@ public final class ListOffsetsHandler {
         } catch (ClosedChannelException e) {
             return failed(query, ErrorCode.UNKNOWN_TOPIC_OR_PARTITION); // the topic was deleted meanwhile
         } catch (IOException e) {
-            LOG.log(Level.ERROR, "Cannot read " + topic + "-" + query.index(), e);
+            ErrorLog.error(LOG, "Cannot read " + topic + "-" + query.index(), e);
             return failed(query, ErrorCode.STORAGE_ERROR);
         }
     }

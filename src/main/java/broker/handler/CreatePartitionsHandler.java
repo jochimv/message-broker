@@ -7,9 +7,9 @@ import broker.protocol.CreatePartitionsResponse.TopicResult;
 import broker.protocol.ErrorCode;
 import broker.topic.Topic;
 import broker.topic.TopicRegistry;
+import broker.util.ErrorLog;
 import java.io.IOException;
 import java.lang.System.Logger;
-import java.lang.System.Logger.Level;
 import java.util.List;
 
 /** Adds partitions to topics. Each topic in a request succeeds or fails on its own. */
@@ -56,7 +56,7 @@ public final class CreatePartitionsHandler {
                             "Another client changed the topic at the same time");
                 }
             } catch (IOException e) {
-                LOG.log(Level.ERROR, "Cannot save topic " + name, e);
+                ErrorLog.error(LOG, "Cannot save topic " + name, e);
                 return new TopicResult(name, ErrorCode.STORAGE_ERROR, "The change could not be saved");
             }
         }

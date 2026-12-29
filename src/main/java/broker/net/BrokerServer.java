@@ -6,6 +6,7 @@ import broker.protocol.ApiKey;
 import broker.protocol.ByteWriter;
 import broker.protocol.ProtocolException;
 import broker.util.Background;
+import broker.util.ErrorLog;
 import broker.util.PeerLog;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -142,7 +143,7 @@ public final class BrokerServer implements AutoCloseable {
             }
         } catch (IOException e) {
             if (!listener.isClosed()) {
-                LOG.log(Level.ERROR, "Cannot accept a connection", e);
+                ErrorLog.error(LOG, "Cannot accept a connection", e);
                 pause(ACCEPT_RETRY_MILLIS);
             }
         }
@@ -193,7 +194,7 @@ public final class BrokerServer implements AutoCloseable {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (RuntimeException | OutOfMemoryError e) {
-            LOG.log(Level.ERROR, "Closing connection from " + peer + " after an internal error", e);
+            ErrorLog.error(LOG, "Closing connection from " + peer + " after an internal error", e);
         } finally {
             forget(connection);
         }

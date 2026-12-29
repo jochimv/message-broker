@@ -1,6 +1,7 @@
 package broker.group;
 
 import broker.util.Background;
+import broker.util.ErrorLog;
 import broker.util.LogText;
 import java.io.IOException;
 import java.lang.System.Logger;
@@ -54,7 +55,7 @@ public final class OffsetExpiry {
             }));
         } catch (IOException e) {
             if (!offsets.isClosed()) {
-                LOG.log(Level.ERROR, "Cannot forget the offsets of group " + LogText.of(id), e);
+                ErrorLog.error(LOG, "Cannot forget the offsets of group " + LogText.of(id), e);
             }
         }
     }

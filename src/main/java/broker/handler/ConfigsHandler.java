@@ -13,10 +13,10 @@ import broker.protocol.ErrorCode;
 import broker.topic.Topic;
 import broker.topic.TopicRegistry;
 import broker.topic.TopicSettings;
+import broker.util.ErrorLog;
 import broker.util.LogText;
 import java.io.IOException;
 import java.lang.System.Logger;
-import java.lang.System.Logger.Level;
 import java.util.List;
 
 /** Shows and changes the settings of topics. The broker's own settings are only set at startup. */
@@ -80,7 +80,7 @@ public final class ConfigsHandler {
         } catch (IllegalArgumentException e) {
             return new AlterConfigsResponse.Result(resource, ErrorCode.INVALID_CONFIG, e.getMessage());
         } catch (IOException e) {
-            LOG.log(Level.ERROR, "Cannot save the settings of topic " + resource.name(), e);
+            ErrorLog.error(LOG, "Cannot save the settings of topic " + resource.name(), e);
             return new AlterConfigsResponse.Result(resource, ErrorCode.STORAGE_ERROR, "The change could not be saved");
         }
     }

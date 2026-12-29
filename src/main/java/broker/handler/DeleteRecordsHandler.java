@@ -9,9 +9,9 @@ import broker.protocol.DeleteRecordsResponse.PartitionResult;
 import broker.protocol.DeleteRecordsResponse.TopicResult;
 import broker.protocol.ErrorCode;
 import broker.topic.PartitionLogs;
+import broker.util.ErrorLog;
 import java.io.IOException;
 import java.lang.System.Logger;
-import java.lang.System.Logger.Level;
 import java.nio.channels.ClosedChannelException;
 
 /** Deletes the oldest messages of partitions, up to an offset that the client chooses. */
@@ -46,7 +46,7 @@ public final class DeleteRecordsHandler {
         } catch (ClosedChannelException e) {
             return failed(requested, ErrorCode.UNKNOWN_TOPIC_OR_PARTITION); // the topic was deleted meanwhile
         } catch (IOException e) {
-            LOG.log(Level.ERROR, "Cannot delete messages of " + topic + "-" + requested.index(), e);
+            ErrorLog.error(LOG, "Cannot delete messages of " + topic + "-" + requested.index(), e);
             return failed(requested, ErrorCode.STORAGE_ERROR);
         }
     }

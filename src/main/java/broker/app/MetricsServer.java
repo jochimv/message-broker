@@ -1,5 +1,6 @@
 package broker.app;
 
+import broker.util.ErrorLog;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -74,7 +75,7 @@ final class MetricsServer implements AutoCloseable {
             exchange.sendResponseHeaders(200, body.length);
             exchange.getResponseBody().write(body);
         } catch (RuntimeException e) {
-            LOG.log(Level.ERROR, "Cannot create the metrics page", e);
+            ErrorLog.error(LOG, "Cannot create the metrics page", e);
             throw e;
         }
     }
