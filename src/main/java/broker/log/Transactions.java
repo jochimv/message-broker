@@ -1,7 +1,7 @@
 package broker.log;
 
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentSkipListMap;
@@ -13,8 +13,11 @@ import java.util.concurrent.ConcurrentSkipListMap;
 final class Transactions {
     private static final long NONE = Long.MAX_VALUE;
 
-    /** The first offset of each unfinished transaction, by producer. A producer has at most one. */
-    private final Map<Long, Long> ongoing = new HashMap<>();
+    /**
+     * The first offset of each unfinished transaction, by producer. A producer has at most one. They are added in the
+     * order of their offsets, so the first one here is always the oldest.
+     */
+    private final Map<Long, Long> ongoing = new LinkedHashMap<>();
     private volatile long firstOngoing = NONE;
     /** By the offset of their marker. */
     private final ConcurrentSkipListMap<Long, Aborted> aborted = new ConcurrentSkipListMap<>();
@@ -46,7 +49,7 @@ final class Transactions {
     }
 
     private long findFirstOngoing() {
-        return ongoing.values().stream().mapToLong(Long::longValue).min().orElse(NONE);
+        return ongoing.isEmpty() ? NONE : ongoing.values().iterator().next(); // there can be very many
     }
 
     boolean isOngoing(long producerId) {
