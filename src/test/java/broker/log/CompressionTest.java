@@ -92,6 +92,16 @@ class CompressionTest {
         assertThrows(ZipException.class, () -> decompress(Compression.SNAPPY, twoGigabytes));
     }
 
+    @Test
+    void aSmallLz4BlockTakesLittleMemory() throws Exception {
+        // It says that its blocks can have 4 MB.
+        byte[] small = HexFormat.of().parseHex("04224d18607000" + "04000000" + "30616263" + "00000000");
+        try (Lz4InputStream in = new Lz4InputStream(new ByteArrayInputStream(small))) {
+            assertEquals("abc", new String(in.readAllBytes(), StandardCharsets.US_ASCII));
+            assertTrue(in.plain.length <= 4 * 255, in.plain.length + " bytes");
+        }
+    }
+
     private static byte[] decompress(int type, byte[] data) throws IOException {
         try (InputStream in = Compression.decompress(type, new ByteArrayInputStream(data))) {
             return in.readNBytes(20_000_000);

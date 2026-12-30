@@ -14,6 +14,8 @@ final class Lz4InputStream extends BlockInputStream {
     /** A block can repeat this much from the blocks before it. */
     private static final int WINDOW_BYTES = 64 * 1024;
     private static final int MIN_REPEATED = 4;
+    /** One byte can stand for at most so many. */
+    private static final int MAX_RATIO = 255;
 
     private int maxBlock;
     private boolean isIndependent;
@@ -48,14 +50,20 @@ final class Lz4InputStream extends BlockInputStream {
         }
         // The array starts with the end of the data so far.
         int history = isIndependent ? 0 : Math.min(limit, WINDOW_BYTES);
-        System.arraycopy(plain, limit - history, plain, 0, history);
+        // Every batch can claim to have the largest blocks, so only as much memory is used as this one can need.
+        int maxPlain = (int) Math.min(maxBlock, isStored ? length : (long) length * MAX_RATIO);
+        byte[] earlier = plain;
+        if (plain.length < history + maxPlain) {
+            plain = new byte[Math.min(WINDOW_BYTES + maxBlock, Math.max(history + maxPlain, 2 * plain.length))];
+        }
+        System.arraycopy(earlier, limit - history, plain, 0, history);
         position = history;
         limit = history; // nothing to read yet, in case this block is invalid
         if (isStored) {
             System.arraycopy(block, 0, plain, history, length);
             limit = history + length;
         } else {
-            limit = decompress(block, history);
+            limit = decompress(block, history, history + maxPlain);
         }
         return true;
     }
@@ -72,7 +80,6 @@ final class Lz4InputStream extends BlockInputStream {
         boolean hasContentSize = (flags & 0x08) != 0;
         readCompressed((hasContentSize ? Long.BYTES : 0) + 1); // and a checksum of the header
         maxBlock = 1 << 8 + 2 * sizeCode;
-        plain = new byte[WINDOW_BYTES + maxBlock];
     }
 
     /** Lowest byte first. */
@@ -81,9 +88,8 @@ final class Lz4InputStream extends BlockInputStream {
         return bytes[0] & 0xFF | (bytes[1] & 0xFF) << 8 | (bytes[2] & 0xFF) << 16 | bytes[3] << 24;
     }
 
-    /** Writes the data to this index and returns the index after its end. */
-    private int decompress(byte[] block, int start) throws IOException {
-        int end = start + maxBlock;
+    /** Writes the data to the index {@code start} and returns the index after its end. */
+    private int decompress(byte[] block, int start, int end) throws IOException {
         int to = start;
         int from = 0;
         while (true) {
