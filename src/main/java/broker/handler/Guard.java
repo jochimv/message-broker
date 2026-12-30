@@ -20,6 +20,8 @@ import broker.protocol.DescribeConfigsRequest;
 import broker.protocol.DescribeConfigsResponse;
 import broker.protocol.DescribeGroupsRequest;
 import broker.protocol.DescribeGroupsResponse;
+import broker.protocol.DescribeLogDirsRequest;
+import broker.protocol.DescribeLogDirsResponse;
 import broker.protocol.DescribeTransactionsRequest;
 import broker.protocol.DescribeTransactionsResponse;
 import broker.protocol.EndTxnRequest;
@@ -196,6 +198,12 @@ public final class Guard {
         return new AlterConfigsResponse(changes.addRefused(
                 handler.apply(new AlterConfigsRequest(changes.allowed, request.validateOnly())).results(),
                 change -> new AlterConfigsResponse.Result(change.resource(), refusal(change.resource()), MESSAGE)));
+    }
+
+    public DescribeLogDirsResponse describeLogDirs(DescribeLogDirsRequest request,
+            Function<DescribeLogDirsRequest, DescribeLogDirsResponse> handler) {
+        return access.isAdmin() ? handler.apply(request)
+                : DescribeLogDirsResponse.failed(ErrorCode.CLUSTER_AUTHORIZATION_FAILED);
     }
 
     private static boolean isTopic(ConfigResource resource) {

@@ -38,6 +38,7 @@ EXPECTED = {
     "EndTxn (26) Versions 0..2",
     "TxnOffsetCommit (28) Versions 0..3",
     "DescribeConfigs (32) Versions 1..3",
+    "DescribeLogDirs (35) Versions 2..4",
     "SaslAuthenticate (36) Versions 0..1",
     "CreatePartitions (37) Versions 0..1",
     "DeleteGroups (42) Versions 0..1",

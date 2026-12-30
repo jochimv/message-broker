@@ -27,6 +27,7 @@ public enum ApiKey {
     END_TXN(26, 0, 2),
     TXN_OFFSET_COMMIT(28, 0, 3, 3),
     DESCRIBE_CONFIGS(32, 1, 3),
+    DESCRIBE_LOG_DIRS(35, 2, 4, 2),
     SASL_AUTHENTICATE(36, 0, 1),
     CREATE_PARTITIONS(37, 0, 1),
     DELETE_GROUPS(42, 0, 1),

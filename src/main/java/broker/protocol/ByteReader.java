@@ -116,6 +116,15 @@ public final class ByteReader {
         return length;
     }
 
+    /** Like {@link #readCompactArrayLength}, but returns -1 for a null array. */
+    public int readCompactNullableArrayLength() {
+        int length = readUnsignedVarint() - 1;
+        if (length != -1) {
+            require(length);
+        }
+        return length;
+    }
+
     /** INT32 element count. */
     public int readArrayLength() {
         int length = readInt32();

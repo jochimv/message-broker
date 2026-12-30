@@ -198,6 +198,7 @@ of Prometheus, but it is also readable without tools.
 | EndTxn | 0 to 2 |
 | TxnOffsetCommit | 0 to 3 |
 | DescribeConfigs | 1 to 3 |
+| DescribeLogDirs | 2 to 4 |
 | SaslAuthenticate | 0 to 1 |
 | CreatePartitions | 0 to 1 |
 | DeleteGroups | 0 to 1 |

@@ -11,6 +11,7 @@ import broker.handler.CreatePartitionsHandler;
 import broker.handler.CreateTopicsHandler;
 import broker.handler.DeleteRecordsHandler;
 import broker.handler.DeleteTopicsHandler;
+import broker.handler.DescribeLogDirsHandler;
 import broker.handler.FetchHandler;
 import broker.handler.GroupAdminHandler;
 import broker.handler.GroupHandler;
@@ -41,6 +42,7 @@ import broker.protocol.DeleteRecordsRequest;
 import broker.protocol.DeleteTopicsRequest;
 import broker.protocol.DescribeConfigsRequest;
 import broker.protocol.DescribeGroupsRequest;
+import broker.protocol.DescribeLogDirsRequest;
 import broker.protocol.DescribeTransactionsRequest;
 import broker.protocol.EndTxnRequest;
 import broker.protocol.ErrorCode;
@@ -88,6 +90,7 @@ public final class RequestRouter {
     private final CreatePartitionsHandler createPartitionsHandler;
     private final InitProducerIdHandler initProducerIdHandler;
     private final ConfigsHandler configsHandler;
+    private final DescribeLogDirsHandler describeLogDirsHandler;
     private final TransactionHandler transactionHandler;
     private final TransactionAdminHandler transactionAdminHandler;
 
@@ -103,6 +106,7 @@ public final class RequestRouter {
         AppendSignal signal = stores.signal();
         this.initProducerIdHandler = new InitProducerIdHandler(stores.producerIds(), stores.transactions());
         this.configsHandler = new ConfigsHandler(topics, retention);
+        this.describeLogDirsHandler = new DescribeLogDirsHandler(topics, logs);
         GroupCoordinator groups = new GroupCoordinator();
         if (offsetsRetentionMillis != Retention.UNLIMITED) {
             new OffsetExpiry(groups, offsets, offsetsRetentionMillis).start();
@@ -276,6 +280,12 @@ public final class RequestRouter {
                 DescribeConfigsRequest request = DescribeConfigsRequest.read(in, version);
                 in.expectEnd();
                 guard.describeConfigs(request, configsHandler::describe).write(out, version);
+            }
+            case DESCRIBE_LOG_DIRS -> {
+                DescribeLogDirsRequest request = DescribeLogDirsRequest.read(in);
+                in.expectEnd();
+                out.writeEmptyTaggedFields(); // of the response header
+                guard.describeLogDirs(request, describeLogDirsHandler::handle).write(out, version);
             }
             case INCREMENTAL_ALTER_CONFIGS -> {
                 AlterConfigsRequest request = AlterConfigsRequest.read(in);

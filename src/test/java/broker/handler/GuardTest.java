@@ -9,6 +9,8 @@ import broker.protocol.AddPartitionsToTxnRequest;
 import broker.protocol.ConfigResource;
 import broker.protocol.DescribeConfigsRequest;
 import broker.protocol.DescribeConfigsResponse;
+import broker.protocol.DescribeLogDirsRequest;
+import broker.protocol.DescribeLogDirsResponse;
 import broker.protocol.ErrorCode;
 import broker.protocol.FetchRequest;
 import broker.protocol.FetchResponse;
@@ -58,6 +60,17 @@ class GuardTest {
         assertEquals(List.of("in", "other"), response.topics().stream().map(ProduceResponse.TopicResult::name).toList());
         assertEquals(TOPIC, response.topics().get(0).partitions().get(0).error());
         assertEquals(3, response.topics().get(0).partitions().get(0).index());
+    }
+
+    @Test
+    void onlyAdministratorsSeeWhereMessagesAreStored() {
+        DescribeLogDirsRequest request = new DescribeLogDirsRequest(null);
+        assertEquals(DescribeLogDirsResponse.failed(ErrorCode.CLUSTER_AUTHORIZATION_FAILED),
+                guard.describeLogDirs(request, allowed -> {
+                    throw new AssertionError("The handler must not be asked");
+                }));
+        DescribeLogDirsResponse answer = DescribeLogDirsResponse.failed(ErrorCode.NONE);
+        assertEquals(answer, new Guard(Access.ALL).describeLogDirs(request, allowed -> answer));
     }
 
     @Test

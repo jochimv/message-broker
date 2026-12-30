@@ -162,6 +162,26 @@ public final class PartitionLogs implements AutoCloseable {
         open.forEach((key, log) -> visitor.visit(key.topic, key.partition, log));
     }
 
+    /** The directory that has all of them. */
+    public Path directory() {
+        return dataDir;
+    }
+
+    /** Returns the size of a log, 0 if nothing was written to it yet, or -1 if it cannot be used. */
+    public long sizeInBytes(String topicName, int partition) {
+        Key key = new Key(topicName, partition);
+        PartitionLog log = open.get(key);
+        if (log != null) {
+            return log.sizeInBytes();
+        }
+        openLock.lock();
+        try {
+            return refused.containsKey(key) ? -1 : 0;
+        } finally {
+            openLock.unlock();
+        }
+    }
+
     /** The number of logs that exist but cannot be used. */
     public int unavailableCount() {
         openLock.lock();
