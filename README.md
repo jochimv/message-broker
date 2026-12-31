@@ -162,6 +162,9 @@ But there are gaps:
 - Messages, committed offsets and the settings are not encrypted on the disk. Only the operating system protects them.
 - Users with the right `admin` can create any number of topics, which needs memory and open files.
 - Somebody with very many addresses can still take all places for clients that did not log in yet.
+- Answers without messages, like the list of all topics, do not count towards any memory limit. With many thousand
+  partitions, some hundred clients that ask for the list and never read it can use up the memory. Until their
+  connections are closed, others get no answers.
 - Only its author tested the security. Nobody else has reviewed it.
 
 ### Metrics

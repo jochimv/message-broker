@@ -14,7 +14,17 @@ public final class ByteWriter {
     /** Everything before {@link #out}. */
     private final List<byte[]> finished = new ArrayList<>();
     private int finishedBytes;
-    private ByteArrayOutputStream out = new ByteArrayOutputStream();
+    private Buffer out = new Buffer();
+
+    private static final class Buffer extends ByteArrayOutputStream {
+        /**
+         * Unlike {@link #writeTo}, this is not synchronized. In Java 21, a virtual thread that waits inside of
+         * synchronized code keeps a real thread busy. A few clients that do not read could then stop all others.
+         */
+        void writeWithoutLock(OutputStream target) throws IOException {
+            target.write(buf, 0, count);
+        }
+    }
 
     public void writeBoolean(boolean value) {
         out.write(value ? 1 : 0);
@@ -48,7 +58,7 @@ public final class ByteWriter {
         }
         finish(out.toByteArray());
         finish(bytes);
-        out = new ByteArrayOutputStream();
+        out = new Buffer();
     }
 
     private void finish(byte[] bytes) {
@@ -112,7 +122,7 @@ public final class ByteWriter {
         for (byte[] bytes : finished) {
             target.write(bytes);
         }
-        out.writeTo(target);
+        out.writeWithoutLock(target);
     }
 
     public byte[] toByteArray() {

@@ -10,14 +10,15 @@ import broker.util.ErrorLog;
 import broker.util.PeerLog;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
-import java.io.DataOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.ByteBuffer;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -207,8 +208,9 @@ public final class BrokerServer implements AutoCloseable {
         accepted.setTcpNoDelay(true);
         accepted.setSoTimeout(limits.idleMillis()); // only limits reading, not the time a request takes
         FrameReader frames = new FrameReader(new BufferedInputStream(socket.getInputStream()));
-        DataOutputStream out = new DataOutputStream(new BufferedOutputStream(
-                connection.limitWaiting(socket.getOutputStream(), limits.idleMillis())));
+        // Not a DataOutputStream, because that one is synchronized, see ByteWriter.
+        OutputStream out = new BufferedOutputStream(
+                connection.limitWaiting(socket.getOutputStream(), limits.idleMillis()));
         while (!login.hasFailed()) {
             // Strangers cannot make the broker reserve much memory.
             int length = frames.readLength(login.isComplete() ? limits.maxRequestBytes()
@@ -247,7 +249,7 @@ public final class BrokerServer implements AutoCloseable {
                     strangers.remove(connection);
                 }
                 if (response != null) {
-                    out.writeInt(response.size());
+                    out.write(ByteBuffer.allocate(Integer.BYTES).putInt(response.size()).array());
                     response.writeTo(out);
                     out.flush();
                 }
