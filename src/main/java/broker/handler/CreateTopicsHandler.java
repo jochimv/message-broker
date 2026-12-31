@@ -7,6 +7,7 @@ import broker.protocol.CreateTopicsRequest.NewTopic;
 import broker.protocol.CreateTopicsResponse;
 import broker.protocol.CreateTopicsResponse.TopicResult;
 import broker.protocol.ErrorCode;
+import broker.topic.TooManyPartitionsException;
 import broker.topic.Topic;
 import broker.topic.TopicRegistry;
 import broker.topic.TopicSettings;
@@ -77,15 +78,17 @@ public final class CreateTopicsHandler {
                     "The number of partitions must be from 1 to " + Topic.MAX_PARTITIONS);
         }
 
-        if (!validateOnly) {
-            try {
-                if (!topics.create(new Topic(name, partitionCount, settings))) {
-                    return alreadyExists(name); // another client was faster
-                }
-            } catch (IOException e) {
-                ErrorLog.error(LOG, "Cannot save topic " + name, e);
-                return new TopicResult(name, ErrorCode.STORAGE_ERROR, "The topic could not be saved");
+        try {
+            if (validateOnly) {
+                topics.requireRoomFor(partitionCount);
+            } else if (!topics.create(new Topic(name, partitionCount, settings))) {
+                return alreadyExists(name); // another client was faster
             }
+        } catch (TooManyPartitionsException e) {
+            return new TopicResult(name, ErrorCode.INVALID_PARTITIONS, e.getMessage());
+        } catch (IOException e) {
+            ErrorLog.error(LOG, "Cannot save topic " + name, e);
+            return new TopicResult(name, ErrorCode.STORAGE_ERROR, "The topic could not be saved");
         }
         return new TopicResult(name, ErrorCode.NONE, null);
     }

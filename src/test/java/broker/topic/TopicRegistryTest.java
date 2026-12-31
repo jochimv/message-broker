@@ -35,6 +35,24 @@ class TopicRegistryTest {
     }
 
     @Test
+    void allTopicsTogetherHaveALimitedNumberOfPartitions() throws IOException {
+        TopicRegistry registry = TopicRegistry.open(dir, 10);
+        assertTrue(registry.create(new Topic("a", 6)));
+        assertThrows(TooManyPartitionsException.class, () -> registry.create(new Topic("b", 5)));
+        assertNull(registry.find("b"));
+        assertTrue(registry.create(new Topic("b", 3)));
+        assertThrows(TooManyPartitionsException.class, () -> registry.addPartitions("b", 5));
+        assertEquals(3, registry.find("b").partitionCount());
+        assertTrue(registry.addPartitions("b", 4));
+        registry.finishDeletion(registry.startDeletion("a"));
+        assertTrue(registry.create(new Topic("c", 6)));
+
+        TopicRegistry smaller = TopicRegistry.open(dir, 5); // with less memory, everything that exists still works
+        assertEquals(6, smaller.find("c").partitionCount());
+        assertThrows(TooManyPartitionsException.class, () -> smaller.create(new Topic("d", 1)));
+    }
+
+    @Test
     void existingTopicIsNotReplaced() throws IOException {
         TopicRegistry registry = TopicRegistry.open(dir);
         assertTrue(registry.create(new Topic("orders", 3)));

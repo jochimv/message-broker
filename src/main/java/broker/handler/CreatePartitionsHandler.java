@@ -5,6 +5,7 @@ import broker.protocol.CreatePartitionsRequest.TopicPartitions;
 import broker.protocol.CreatePartitionsResponse;
 import broker.protocol.CreatePartitionsResponse.TopicResult;
 import broker.protocol.ErrorCode;
+import broker.topic.TooManyPartitionsException;
 import broker.topic.Topic;
 import broker.topic.TopicRegistry;
 import broker.util.ErrorLog;
@@ -49,16 +50,18 @@ public final class CreatePartitionsHandler {
                         "Place each new partition only on broker " + identity.id());
             }
         }
-        if (!validateOnly) {
-            try {
-                if (!topics.addPartitions(name, count)) {
-                    return new TopicResult(name, ErrorCode.INVALID_PARTITIONS,
-                            "Another client changed the topic at the same time");
-                }
-            } catch (IOException e) {
-                ErrorLog.error(LOG, "Cannot save topic " + name, e);
-                return new TopicResult(name, ErrorCode.STORAGE_ERROR, "The change could not be saved");
+        try {
+            if (validateOnly) {
+                topics.requireRoomFor(count - topic.partitionCount());
+            } else if (!topics.addPartitions(name, count)) {
+                return new TopicResult(name, ErrorCode.INVALID_PARTITIONS,
+                        "Another client changed the topic at the same time");
             }
+        } catch (TooManyPartitionsException e) {
+            return new TopicResult(name, ErrorCode.INVALID_PARTITIONS, e.getMessage());
+        } catch (IOException e) {
+            ErrorLog.error(LOG, "Cannot save topic " + name, e);
+            return new TopicResult(name, ErrorCode.STORAGE_ERROR, "The change could not be saved");
         }
         return new TopicResult(name, ErrorCode.NONE, null);
     }

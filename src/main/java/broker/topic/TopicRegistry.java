@@ -18,24 +18,37 @@ import java.util.stream.Stream;
  * the broker crashes in between.
  */
 public final class TopicRegistry {
+    /** Partitions with messages also need memory for their files and producers. */
+    private static final int MEMORY_PER_PARTITION = 10_000;
+
     private final TopicFile file;
 
     /** Never modified, only replaced, so readers need no lock. */
     private volatile SortedMap<String, Topic> topics;
     private SortedMap<String, Topic> deleting; // guarded by this, and replaced like topics
 
-    private TopicRegistry(TopicFile file, SortedMap<String, Topic> topics, SortedMap<String, Topic> deleting) {
+    private final int maxPartitions;
+
+    private TopicRegistry(TopicFile file, SortedMap<String, Topic> topics, SortedMap<String, Topic> deleting,
+            int maxPartitions) {
         this.file = file;
+        this.maxPartitions = maxPartitions;
         this.topics = topics;
         this.deleting = deleting;
     }
 
     /** Loads the topics from the data directory, creating the directory if needed. */
     public static TopicRegistry open(Path dataDir) throws IOException {
+        return open(dataDir, Math.clamp(Runtime.getRuntime().maxMemory() / MEMORY_PER_PARTITION,
+                Topic.MAX_PARTITIONS, Integer.MAX_VALUE));
+    }
+
+    static TopicRegistry open(Path dataDir, int maxPartitions) throws IOException {
         Files.createDirectories(dataDir);
         TopicFile file = new TopicFile(dataDir);
         TopicFile.Content content = file.load();
-        return new TopicRegistry(file, byName(content.topics()), byName(content.deleting()));
+        return new TopicRegistry(file, byName(content.topics()), byName(content.deleting()),
+                maxPartitions);
     }
 
     private static SortedMap<String, Topic> byName(List<Topic> list) {
@@ -48,12 +61,14 @@ public final class TopicRegistry {
 
     /**
      * @return false if the name is taken, see {@link #isTaken}
+     * @throws TooManyPartitionsException if there would be too many in total
      * @throws IOException if the topic could not be saved; it is then not created
      */
     public synchronized boolean create(Topic topic) throws IOException {
         if (isTaken(topic.name())) {
             return false;
         }
+        requireRoomFor(topic.partitionCount());
         SortedMap<String, Topic> changed = new TreeMap<>(topics);
         changed.put(topic.name(), topic);
         replace(changed, deleting);
@@ -71,6 +86,7 @@ public final class TopicRegistry {
     /**
      * @param partitionCount the new total
      * @return false if there is no such topic, or if it already has as many partitions
+     * @throws TooManyPartitionsException if there would be too many in total
      * @throws IOException if the change could not be saved; nothing has changed then
      */
     public synchronized boolean addPartitions(String name, int partitionCount) throws IOException {
@@ -78,10 +94,24 @@ public final class TopicRegistry {
         if (topic == null || partitionCount <= topic.partitionCount()) {
             return false;
         }
+        requireRoomFor(partitionCount - topic.partitionCount());
         SortedMap<String, Topic> changed = new TreeMap<>(topics);
         changed.put(name, new Topic(name, partitionCount, topic.settings()));
         replace(changed, deleting);
         return true;
+    }
+
+    /**
+     * Partitions without messages take no space on the disk, so anybody could create millions of them in a second. The
+     * list of topics would then not fit in memory, not even after a restart.
+     *
+     * @throws TooManyPartitionsException if there would be too many with these
+     */
+    public void requireRoomFor(int morePartitions) throws TooManyPartitionsException {
+        long count = topics.values().stream().mapToLong(Topic::partitionCount).sum();
+        if (count + morePartitions > maxPartitions) {
+            throw new TooManyPartitionsException(maxPartitions);
+        }
     }
 
     /**
