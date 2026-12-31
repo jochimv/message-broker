@@ -15,6 +15,7 @@ import java.lang.System.Logger;
 import java.nio.channels.ClosedChannelException;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.Semaphore;
 
 /** Tells clients where a partition starts and ends, and where to find the messages from some time on. */
 public final class ListOffsetsHandler {
@@ -22,6 +23,12 @@ public final class ListOffsetsHandler {
     private static final int UNKNOWN = -1;
 
     private final PartitionLogs logs;
+
+    /**
+     * A small compressed batch can take a processor a long time. So only some of them search at the same time, and the
+     * others stay free for everything else.
+     */
+    private final Semaphore searches = new Semaphore(Math.max(1, Runtime.getRuntime().availableProcessors() / 4), true);
 
     public ListOffsetsHandler(PartitionLogs logs) {
         this.logs = logs;
@@ -55,7 +62,7 @@ public final class ListOffsetsHandler {
             if (query.timestamp() < 0 || !searched.add(new TopicPartition(topic, query.index()))) {
                 return failed(query, ErrorCode.INVALID_REQUEST);
             }
-            PartitionLog.OffsetAndTime found = log.findByTime(query.timestamp());
+            PartitionLog.OffsetAndTime found = search(log, query.timestamp());
             return found == null || found.offset() >= end
                     ? new PartitionResult(query.index(), ErrorCode.NONE, UNKNOWN, UNKNOWN, UNKNOWN)
                     : new PartitionResult(query.index(), ErrorCode.NONE, found.time(), found.offset(),
@@ -65,6 +72,15 @@ public final class ListOffsetsHandler {
         } catch (IOException e) {
             ErrorLog.error(LOG, "Cannot read " + topic + "-" + query.index(), e);
             return failed(query, ErrorCode.STORAGE_ERROR);
+        }
+    }
+
+    private PartitionLog.OffsetAndTime search(PartitionLog log, long time) throws IOException {
+        searches.acquireUninterruptibly();
+        try {
+            return log.findByTime(time);
+        } finally {
+            searches.release();
         }
     }
 
