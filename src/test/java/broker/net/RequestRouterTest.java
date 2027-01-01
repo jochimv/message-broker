@@ -71,8 +71,8 @@ class RequestRouterTest {
     @Test
     void produceWithoutAcknowledgementGetsNoResponse() {
         // Produce version 3: header, null transactional ID, acks, timeout, no topics
-        assertNull(router.route(bytes("0000 0003 00000007 0002 6d65 ffff 0000 00000000 00000000"), Login.notNeeded(), MEMORY, RequestMemoryTest.none()));
-        assertResponse("00000007 00000000 00000000", "0000 0003 00000007 0002 6d65 ffff 0001 00000000 00000000");
+        assertNull(router.route(bytes("0000 0003 00000008 0002 6d65 ffff 0000 00000000 00000000"), Login.notNeeded(), MEMORY, RequestMemoryTest.none()));
+        assertResponse("00000008 00000000 00000000", "0000 0003 00000008 0002 6d65 ffff 0001 00000000 00000000");
     }
 
     @Test
@@ -138,7 +138,7 @@ class RequestRouterTest {
             "0012 0003 00000007 0002 6d65 00 04", // ends inside the software name
             "03e7 0000 00000007 0002 6d65",       // API key 999
             "0000 0009 00000007 0002 6d65",       // Produce in an unsupported version
-            "0000 0003 00000007 0002 6d65"        // Produce without a body
+            "0000 0003 00000008 0002 6d65"        // Produce without a body
     })
     void requestsThatCannotBeAnsweredAreRejected(String request) {
         assertThrows(ProtocolException.class, () -> router.route(bytes(request), Login.notNeeded(), MEMORY, RequestMemoryTest.none()));
